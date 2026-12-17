@@ -65,7 +65,7 @@ also guards `module.exports`, so `require()` works in Node.
 | `tools/build.js`         | Zero-dependency bundler producing `dist/schematron-xsd-validator.js`                                                                 |
 | `tools/fetch-fixtures.js`| Downloads the real standards for the test suite (KoSIT, EN 16931, ZUGFeRD, ebInterface)                                              |
 | `tests/`                 | Zero-dependency test runner; unit suites + real-world integration suites                                                             |
-| `examples/xrechnung-3.0/`| Cached XRechnung 3.0 schematron (KoSIT BR-DE rules) + sample invoice — self-contained, no downloads                                   |
+| `examples/xrechnung-3.0/`| Cached XRechnung 3.0 schematron + UBL 2.1 XSD tree + sample invoice — self-contained, no downloads                                   |
 
 ## Running
 
@@ -101,7 +101,7 @@ validation), `api._internal` (engine internals for tests).
 The example validates documents against one specific guideline version,
 `urn:cen.eu:en16931:2017#compliant#urn:xeinkauf.de:kosit:xrechnung_3.0`.
 The official KoSIT schematron is cached in
-`examples/xrechnung-3.0/schematron-xrechnung-3.0.2.json` — no downloads:
+`examples/xrechnung-3.0/xrechnung-3.0.2.cache.json` — no downloads:
 
 ```bash
 npm run build
@@ -126,7 +126,9 @@ compiling the rules — extract them from the compiled XSLT that ships next to
 the `.sch` (see `tools/cache-xrechnung-schematron.js` for the extraction and
 `tests/integration/helpers.js` for the same logic used by the test suites).
 Regenerate the cache for future KoSIT versions with
-`npm run cache-xrechnung-schematron`.
+`npm run cache-xrechnung-schematron`. The cached artifacts carry their own
+licenses (KoSIT schematron: Apache-2.0, UBL 2.1 XSDs: OASIS Open) — see
+`examples/xrechnung-3.0/NOTICE.md` for attribution.
 
 ## What is supported
 
