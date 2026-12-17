@@ -44,7 +44,8 @@ const banner = `/*!
  * Usage: evaluate this file, then call the single global function
  * \`SchematronXsdValidator()\` exactly once; it returns the API object.
  *
- * Build time: ${new Date().toISOString()}
+ * Deterministic build: the output depends only on the sources (no
+ * timestamps), so the sha256 attached to a release is reproducible.
  */
 `;
 
