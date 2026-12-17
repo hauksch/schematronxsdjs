@@ -3,6 +3,8 @@
   'use strict';
 
   const U = NS.Util;
+  const hop = Object.prototype.hasOwnProperty;
+  const hasOwn = U.hasOwn;
   const Xml = NS.Xml;
 
   const SCH_NS = 'http://purl.oclc.org/dsdl/schematron';
@@ -96,12 +98,12 @@
         const name = text.slice(i + 1, j);
         let spaces = '';
         while (j < len && text[j] === ' ') { spaces += ' '; j++; }
-        if (name && spaces && U.hasOwn(params, name + spaces)) {
+        if (name && spaces && hasOwn(params, name + spaces)) {
           out += params[name + spaces];
           i = j + spaces.length;
           continue;
         }
-        if (name && U.hasOwn(params, name)) {
+        if (name && hasOwn(params, name)) {
           out += params[name];
           i = j;
           continue;
@@ -132,8 +134,8 @@
 
     resolveHref(href, baseUri) {
       const resolved = U.resolveRelative(baseUri, href);
-      if (U.hasOwn(this.files, resolved)) return this.files[resolved];
-      if (U.hasOwn(this.files, href)) return this.files[href];
+      if (hasOwn(this.files, resolved)) return this.files[resolved];
+      if (hasOwn(this.files, href)) return this.files[href];
       if (this.loadFn) {
         const content = this.loadFn(resolved, baseUri);
         if (content !== null && content !== undefined) return content;
@@ -447,7 +449,7 @@
           // defaults from the abstract pattern
           const name = attr(p, 'name');
           const value = attr(p, 'value');
-          if (name && value !== undefined && !U.hasOwn(params, name)) {
+          if (name && value !== undefined && !hasOwn(params, name)) {
             params[name] = value;
           }
         }

@@ -12,7 +12,8 @@
     }
   }
 
-  const hasOwn = (obj, key) => Object.prototype.hasOwnProperty.call(obj, key);
+  const hop = Object.prototype.hasOwnProperty;
+  const hasOwn = (obj, key) => hop.call(obj, key);
   const isXmlWhitespace = (ch) => ch === ' ' || ch === '\t' || ch === '\r' || ch === '\n';
 
   // XML 1.0 NameStartChar / NameChar productions

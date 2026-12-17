@@ -419,11 +419,14 @@
 
     // ---- elements ----
 
-    newScope(parentScope) {
-      const scope = Object.assign(Object.create(null), parentScope);
-      if (!scope.xml) scope.xml = XML_NS;
-      if (!scope.xmlns) scope.xmlns = XMLNS_NS;
-      return scope;
+    /** Base scope (root): prototype chain resolves xml/xmlns automatically. */
+    static baseScope() {
+      if (XmlParser._baseScope) return XmlParser._baseScope;
+      const s = Object.create(null);
+      s.xml = XML_NS;
+      s.xmlns = XMLNS_NS;
+      XmlParser._baseScope = s;
+      return s;
     }
 
     parseElement() {
@@ -433,7 +436,13 @@
       const { prefix, local } = U.splitQName(name);
 
       const parentEl = this.stack.length ? this.stack[this.stack.length - 1] : null;
-      const scope = this.newScope(parentEl && parentEl.kind === 'element' ? parentEl.nsScope : null);
+      // Reuse the parent scope when there are no xmlns declarations (the
+      // common case) - avoids an object copy per element. Copy-on-write
+      // kicks in only when xmlns declarations are found below.
+      const parentScopeRef = parentEl && parentEl.kind === 'element'
+        ? parentEl.nsScope
+        : XmlParser.baseScope();
+      let scope = parentScopeRef;
 
       const pendingAttrs = [];
       const nsDecls = [];
@@ -457,6 +466,8 @@
         this.pos = endQ + 1;
 
         if (attrName === 'xmlns') {
+          // copy-on-write: clone the shared parent scope before mutating
+          if (scope === parentScopeRef) scope = Object.assign(Object.create(Object.getPrototypeOf(scope)), scope);
           scope[''] = rawValue;
           nsDecls.push({ name: 'xmlns', value: rawValue });
           continue;
@@ -465,6 +476,7 @@
         if (aSplit.prefix === 'xmlns') {
           if (aSplit.local === 'xmlns') this.fail('cannot bind prefix "xmlns"');
           if (!U.isValidNcName(aSplit.local)) this.fail(`invalid namespace prefix '${aSplit.local}'`);
+          if (scope === parentScopeRef) scope = Object.assign(Object.create(Object.getPrototypeOf(scope)), scope);
           scope[aSplit.local] = rawValue;
           nsDecls.push({ name: attrName, value: rawValue });
           continue;

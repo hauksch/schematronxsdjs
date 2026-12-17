@@ -10,7 +10,8 @@
     "test:integration": "node tests/runner.js tests/integration",
     "fetch-fixtures": "node tools/fetch-fixtures.js",
     "example": "node examples/xrechnung-3.0.js",
-    "cache-xrechnung-schematron": "node tools/cache-xrechnung-schematron.js"
+    "cache-xrechnung-schematron": "node tools/cache-xrechnung-schematron.js",
+    "benchmark": "node tools/benchmark.js"
   },
   "keywords": [
     "schematron",

@@ -9,6 +9,8 @@
   'use strict';
 
   const U = NS.Util;
+  const hop = Object.prototype.hasOwnProperty;
+  const hasOwn = U.hasOwn;
   const Xml = NS.Xml;
 
   function truncate(s) { return s.length > 100 ? s.slice(0, 97) + '...' : s; }
@@ -130,6 +132,12 @@
   }
 
   function sortNodesUnique(nodes) {
+    // fast path: already sorted and unique (indices strictly increasing)
+    let sorted = true;
+    for (let i = 1; i < nodes.length; i++) {
+      if (nodes[i].index <= nodes[i - 1].index) { sorted = false; break; }
+    }
+    if (sorted) return nodes;
     const seen = new Set(), out = [];
     for (const n of nodes) {
       if (!seen.has(n.index)) { seen.add(n.index); out.push(n); }
@@ -143,11 +151,11 @@
 
   function lookupNamespace(node, prefix) {
     for (let n = node; n; n = n.parent) {
-      if (n.kind === 'element' && n.nsScope && U.hasOwn(n.nsScope, prefix)) return n.nsScope[prefix] || null;
+      if (n.kind === 'element' && n.nsScope && hasOwn(n.nsScope, prefix)) return n.nsScope[prefix] || null;
     }
     // document-level fallback: namespaces declared on the document element
     for (const c of Xml.rootOf(node).children || []) {
-      if (c.kind === 'element' && c.nsScope && U.hasOwn(c.nsScope, prefix)) return c.nsScope[prefix] || null;
+      if (c.kind === 'element' && c.nsScope && hasOwn(c.nsScope, prefix)) return c.nsScope[prefix] || null;
     }
     return undefined; // undeclared
   }
@@ -155,7 +163,7 @@
   /** Explicit bindings (e.g. <sch:ns>) win over the node's in-scope namespaces. */
   function resolvePrefix(prefix, ctx, node) {
     if (prefix === null) return null;
-    if (ctx && ctx.nsBindings && U.hasOwn(ctx.nsBindings, prefix)) return ctx.nsBindings[prefix] || null;
+    if (ctx && ctx.nsBindings && hasOwn(ctx.nsBindings, prefix)) return ctx.nsBindings[prefix] || null;
     return lookupNamespace(node, prefix);
   }
 
@@ -163,6 +171,15 @@
     if (includeSelf) out.push(node);
     if (node.children) for (const c of node.children) if (c.kind !== 'attr') collectDescendants(c, true, out);
     return out;
+  }
+
+  /** Cached element-only children (avoids re-filtering per axis call). */
+  function elemChildren(node) {
+    if (node._elems !== undefined) return node._elems;
+    node._elems = node.children
+      ? node.children.filter((c) => c.kind === 'element')
+      : [];
+    return node._elems;
   }
 
   function axisNodes(node, axis) {
@@ -398,7 +415,7 @@
       case 'num': return ast.v;
       case 'var': {
         for (let vars = ctx.vars; vars; vars = Object.getPrototypeOf(vars)) {
-          if (U.hasOwn(vars, ast.name)) return vars[ast.name];
+          if (hasOwn(vars, ast.name)) return vars[ast.name];
         }
         throw new XPathRuntimeError(`undefined variable $${ast.name}`, ctx.expression);
       }
@@ -559,41 +576,74 @@
     }
 
     for (const step of ast.steps) {
-      const seen = new Set();
-      let next = [];
-      const collect = (it) => {
-        if (isNode(it)) {
-          if (!seen.has(it.index)) { seen.add(it.index); next.push(it); }
-        } else next.push(it); // atomics keep order (no dedup)
-      };
+      const singleSource = current.length === 1;
+      const hasPreds = step.preds && step.preds.length > 0;
 
       if (step.axis === 'function' || step.axis === 'exprStep') {
         // XPath 3 style steps evaluated with the context item:
         //   cbc:Note[1]/tokenize(. , '#.+#')[last()]   (function)
         //   //(cac:InvoiceLine|cac:CreditNoteLine)/xs:decimal(...)  (expr)
+        const seen = new Set();
+        let next = [];
         for (const node of current) {
           let items = asItems(
             step.axis === 'function'
               ? NS.XPathFunctions.callFunction(step.call.name, step.call.args, ctx.withNode(node, 1, 1), evaluate)
               : evaluate(step.expr, ctx.withNode(node, 1, 1))
           );
-          if (step.preds.length > 0) items = applyPredicates(items, step.preds, ctx.withNode(node));
-          items.forEach(collect);
+          if (hasPreds) items = applyPredicates(items, step.preds, ctx.withNode(node));
+          for (const it of items) {
+            if (isNode(it)) {
+              if (!seen.has(it.index)) { seen.add(it.index); next.push(it); }
+            } else next.push(it);
+          }
         }
-      } else {
-        for (const node of current) {
-          let base;
-          try {
-            base = axisNodes(node, step.axis);
-          } catch (e) {
-            if (node.kind === 'root' && (step.axis === 'parent' || step.axis === 'self')) base = [];
-            else throw e;
-          }
-          const matched = [];
-          for (const cand of base) {
-            if (matchesNodeTest(cand, step.test, ctx, ctx.expression)) matched.push(cand);
-          }
-          (step.preds.length > 0 ? applyPredicates(matched, step.preds, ctx.withNode(node)) : matched).forEach(collect);
+        current = next.every(isNode) ? sortNodesUnique(next) : next;
+        if (current.length === 0) break;
+        continue;
+      }
+
+      // regular axis step
+      if (singleSource && !hasPreds) {
+        // fast path: single source node, no predicates -> results from a
+        // single axis traversal are already doc-order unique (skip Set+sort)
+        const node = current[0];
+        let base;
+        try {
+          base = axisNodes(node, step.axis);
+        } catch (e) {
+          if (node.kind === 'root' && (step.axis === 'parent' || step.axis === 'self')) { current = []; break; }
+          throw e;
+        }
+        let next = [];
+        for (const cand of base) {
+          if (matchesNodeTest(cand, step.test, ctx, ctx.expression)) next.push(cand);
+        }
+        current = next;
+        if (current.length === 0) break;
+        continue;
+      }
+
+      // general case: multiple source nodes or predicates
+      const seen = new Set();
+      let next = [];
+      for (const node of current) {
+        let base;
+        try {
+          base = axisNodes(node, step.axis);
+        } catch (e) {
+          if (node.kind === 'root' && (step.axis === 'parent' || step.axis === 'self')) base = [];
+          else throw e;
+        }
+        const matched = [];
+        for (const cand of base) {
+          if (matchesNodeTest(cand, step.test, ctx, ctx.expression)) matched.push(cand);
+        }
+        const result = hasPreds ? applyPredicates(matched, step.preds, ctx.withNode(node)) : matched;
+        for (const it of result) {
+          if (isNode(it)) {
+            if (!seen.has(it.index)) { seen.add(it.index); next.push(it); }
+          } else next.push(it);
         }
       }
 

@@ -3,6 +3,8 @@
   'use strict';
 
   const U = NS.Util;
+  const hop = Object.prototype.hasOwnProperty;
+  const hasOwn = U.hasOwn;
   const Xml = NS.Xml;
   const DateTime = NS.DateTime;
 
@@ -165,7 +167,7 @@
   });
 
   function isBuiltin(ns, local) {
-    return ns === XSD_NS && U.hasOwn(BUILTINS, local);
+    return ns === XSD_NS && hasOwn(BUILTINS, local);
   }
 
   // ------------------------------------------------------------------
@@ -208,8 +210,8 @@
 
     resolveHref(href, baseUri) {
       const resolved = U.resolveRelative(baseUri, href);
-      if (U.hasOwn(this.files, resolved)) return { text: this.files[resolved], path: resolved };
-      if (U.hasOwn(this.files, href)) return { text: this.files[href], path: href };
+      if (hasOwn(this.files, resolved)) return { text: this.files[resolved], path: resolved };
+      if (hasOwn(this.files, href)) return { text: this.files[href], path: href };
       if (this.loadFn) {
         const text = this.loadFn(resolved, baseUri);
         if (text !== null && text !== undefined) return { text, path: resolved };
@@ -226,7 +228,7 @@
           } else {
             this.loadPath(e, baseUri || '');
           }
-        } else if (e && typeof e === 'object' && U.hasOwn(e, 'path') && U.hasOwn(e, 'text')) {
+        } else if (e && typeof e === 'object' && hasOwn(e, 'path') && hasOwn(e, 'text')) {
           this.loadText(e.text, e.path || '');
         } else {
           throw new TypeError('compileXsd: entries must be strings or {path, text}');
@@ -364,7 +366,7 @@
         let n = srcNode;
         ns = undefined;
         while (n) {
-          if (n.kind === 'element' && n.nsScope && U.hasOwn(n.nsScope, prefix)) {
+          if (n.kind === 'element' && n.nsScope && hasOwn(n.nsScope, prefix)) {
             ns = n.nsScope[prefix] || null;
             break;
           }
