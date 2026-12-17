@@ -753,7 +753,11 @@
         try {
           vars[v.name] = evalIn(v.ast, ctxNode, vars, label);
         } catch (e) {
-          errors.push({ message: `${label} let ${v.name}: ${e.message}`, pattern: patternId });
+          if (e instanceof RangeError) {
+            errors.push({ message: `${label} let ${v.name}: expression too deeply nested`, pattern: patternId });
+          } else {
+            errors.push({ message: `${label} let ${v.name}: ${e.message}`, pattern: patternId });
+          }
           vars[v.name] = null;
         }
       }
@@ -795,10 +799,17 @@
           try {
             result = evalIn(a.testAst, node, vars, a.testStr);
           } catch (e) {
-            errors.push({
-              message: `error evaluating test '${a.testStr}': ${e.message}`,
-              pattern: pattern.id, ruleId: rule.id, assertId: a.id,
-            });
+            if (e instanceof RangeError) {
+              errors.push({
+                message: `error evaluating test '${a.testStr}': expression too deeply nested`,
+                pattern: pattern.id, ruleId: rule.id, assertId: a.id,
+              });
+            } else {
+              errors.push({
+                message: `error evaluating test '${a.testStr}': ${e.message}`,
+                pattern: pattern.id, ruleId: rule.id, assertId: a.id,
+              });
+            }
             continue;
           }
           const ok = NS.XPathEval.toBoolean(result);

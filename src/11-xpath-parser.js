@@ -24,6 +24,7 @@
       this.expr = expr;
       this.tokens = Lexer.tokenize(expr);
       this.i = 0;
+      this.depth = 0;
     }
 
     fail(msg, token) {
@@ -105,6 +106,17 @@
 
     /** Generic infix loop: left (binop operand)* with left-associativity. */
     binary(left, ops, make, operandFn) {
+      if (++this.depth > 512) {
+        this.fail('XPath expression nesting exceeds 512 levels');
+      }
+      try {
+        return this._binary(left, ops, make, operandFn);
+      } finally {
+        this.depth--;
+      }
+    }
+
+    _binary(left, ops, make, operandFn) {
       const allOps = ops.flat();
       for (;;) {
         const t = this.tok();
@@ -374,7 +386,15 @@
     static parse(expr) {
       if (typeof expr !== 'string') throw new TypeError('XPath expression must be a string');
       const p = new Parser(expr);
-      const ast = p.parseExpr();
+      let ast;
+      try {
+        ast = p.parseExpr();
+      } catch (e) {
+        if (e instanceof RangeError) {
+          throw new XPathSyntaxError('XPath expression too deeply nested', expr, -1);
+        }
+        throw e;
+      }
       if (p.tok().k !== 'eof') p.fail(`unexpected trailing content '${describe(p.tok())}'`);
       return ast;
     }

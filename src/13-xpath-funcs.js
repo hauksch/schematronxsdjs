@@ -145,18 +145,31 @@
   reg(['upper-case'], 1, 1, (a) => str(a[0]).toUpperCase());
   reg(['lower-case'], 1, 1, (a) => str(a[0]).toLowerCase());
 
-  reg(['matches'], 2, 3, (a) =>
-    NS.XsdRegex.compile(str(a[1]), { anchored: false, flags: a.length === 3 ? str(a[2]) : '' }).test(str(a[0])));
+  const MAX_REGEX_INPUT = 65536; // ReDoS mitigation: cap matched value length
+  const checkRegexInput = (s, fn) => {
+    if (s.length > MAX_REGEX_INPUT) {
+      throw new XPathFunctionError(`${fn}(): input too long for regex matching (${s.length} chars, max ${MAX_REGEX_INPUT})`);
+    }
+  };
+  reg(['matches'], 2, 3, (a) => {
+    const input = str(a[0]);
+    checkRegexInput(input, 'matches');
+    return NS.XsdRegex.compile(str(a[1]), { anchored: false, flags: a.length === 3 ? str(a[2]) : '' }).test(input);
+  });
   reg(['tokenize'], 2, 3, (a) => {
     const s = str(a[0]);
+    checkRegexInput(s, 'tokenize');
     if (!s) return [];
     return s.split(NS.XsdRegex.compile(str(a[1]), { anchored: false, flags: a.length === 3 ? str(a[2]) : '' }));
   });
-  reg(['replace'], 3, 4, (a) =>
-    str(a[0]).replace(
+  reg(['replace'], 3, 4, (a) => {
+    const s = str(a[0]);
+    checkRegexInput(s, 'replace');
+    return s.replace(
       NS.XsdRegex.compile(str(a[1]), { anchored: false, flags: a.length === 4 ? str(a[3]) : '', global: true }),
       str(a[2]), // $1..$9 group refs are directly compatible with JS
-    ));
+    );
+  });
   reg(['string-join'], 2, 2, (a) => stringValuesOf(a[0]).join(str(a[1])));
   reg(['codepoints-to-string'], 1, 1, (a) => String.fromCodePoint(...seqOf(a[0]).map((x) => Math.round(num(x)))));
   reg(['string-to-codepoints'], 1, 1, (a) => {

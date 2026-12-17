@@ -81,6 +81,8 @@
       this.externalEntities = Object.create(null);
       this.stack = [];
       this.rootNode = null;
+      // entity expansion budget (total characters across all expansions)
+      this.entityBudget = 10 * 1024 * 1024; // 10 MB
     }
 
     fail(msg, offset) {
@@ -139,15 +141,24 @@
     expandEntityText(text, inAttrValue, depth) {
       let out = '', i = 0;
       while (i < text.length) {
+        // entity expansion budget: check DURING expansion, not after
+        if (this.entityBudget <= 0) {
+          this.fail('entity expansion budget exhausted (entity expansion attack)');
+        }
         const c = text[i];
         if (c === '&') {
           const semi = text.indexOf(';', i + 1);
           if (semi < 0) { out += c; i++; continue; }
           const ent = text.slice(i + 1, semi);
-          out += ent.startsWith('#') ? this.charRefValue(ent) : this.expandEntityRef(ent, inAttrValue, depth + 1);
+          const expanded = ent.startsWith('#')
+            ? this.charRefValue(ent)
+            : this.expandEntityRef(ent, inAttrValue, depth + 1);
+          this.entityBudget -= expanded.length;
+          out += expanded;
           i = semi + 1;
         } else {
           out += inAttrValue && U.isXmlWhitespace(c) ? ' ' : c;
+          this.entityBudget--;
           i++;
         }
       }
@@ -430,6 +441,9 @@
     }
 
     parseElement() {
+      if (this.stack.length > 2048) {
+        this.fail('element nesting depth exceeds 2048 (possible denial of service)');
+      }
       const start = this.pos;
       this.pos++;
       const name = this.readQName(false);
@@ -633,6 +647,9 @@
       } catch (e) {
         if (e instanceof XmlParseError) {
           return { ok: false, doc: null, errors: [{ message: e.message, line: e.line, column: e.column, offset: e.offset }] };
+        }
+        if (e instanceof RangeError) {
+          return { ok: false, doc: null, errors: [{ message: 'input too deeply nested or too large: ' + e.message }] };
         }
         throw e;
       }

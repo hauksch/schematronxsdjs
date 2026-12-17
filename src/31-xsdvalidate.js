@@ -175,6 +175,13 @@
       if (v === undefined || v === null) continue;
       switch (f.name) {
         case 'pattern': {
+          // ReDoS mitigation: cap the matched value length. Catastrophic
+          // backtracking patterns like (a+)+$ become impractical when the
+          // input is bounded. 64 KB is generous for e-invoice field values.
+          if (value.length > 65536) {
+            fail(`value too long for pattern matching (${value.length} chars, max 65536)`);
+            return;
+          }
           let re;
           try {
             re = NS.XsdRegex.compile(v, { anchored: true });
