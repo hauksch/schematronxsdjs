@@ -1,0 +1,61 @@
+name: audit
+
+on:
+  push:
+    branches: [main]
+    paths:
+      - package.json
+      - package-lock.json
+  schedule:
+    # Weekly, Monday 05:40 UTC.
+    - cron: "40 5 * * 1"
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  dependencies:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      # SHA pinning (v6.0.0).
+      - uses: actions/checkout@1af3b93b6815bc44a9784bd300feb67ff0d1eeb3
+      # SHA pinning (v5.0.0).
+      - uses: actions/setup-node@a0853c24544627f65ddf259abe73b1d18a591444
+        with:
+          node-version: "22"
+          cache: npm
+      # The repository advertises ZERO dependencies (runtime, build, test).
+      # This workflow keeps that claim honest:
+      #   1. the lockfile must not contain any dependency packages;
+      #   2. npm audit must report no advisories (it scans the empty tree,
+      #      catching a dependency that was added but not yet locked);
+      #   3. the built bundle must not reference any module-loading or host
+      #      API (require/import/process/Buffer/fetch/DOM).
+      - name: lockfile must stay dependency-free
+        run: |
+          count=$(node -e "const l=require('./package-lock.json'); const pkgs=Object.keys(l.packages||{}).filter(k=>k!==''); console.log(pkgs.length)")
+          echo "dependency packages in lockfile: $count"
+          test "$count" -eq "0" || { echo "::error::dependencies are not allowed in this repository"; exit 1; }
+      - run: npm install --package-lock-only --ignore-scripts
+      - run: npm audit --audit-level=low
+      - run: node tools/build.js
+      - name: bundle must not reference host APIs
+        run: |
+          node -e "
+          const fs = require('fs');
+          const code = fs.readFileSync('dist/schematron-xsd-validator.js', 'utf8')
+            .replace(/\/\*[\s\S]*?\*\//g, '')
+            .replace(/(^|[^:])\/\/[^\n]*/g, '\$1');
+          const forbidden = [
+            /\brequire\s*\(/, /\bprocess\./, /\bBuffer\./, /\bwindow\./,
+            /\bdocument\./, /\bfetch\s*\(/, /\bimport\s*\(/, /\bfs\./,
+            /\bTextDecoder\b/, /\bDOMParser\b/,
+          ];
+          let bad = 0;
+          for (const f of forbidden) {
+            if (f.test(code)) { console.error('forbidden pattern in bundle:', f); bad++; }
+          }
+          process.exit(bad ? 1 : 0);
+          "

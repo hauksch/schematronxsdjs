@@ -1,0 +1,42 @@
+{
+  "name": "schematronxsdjs",
+  "version": "1.0.0",
+  "description": "Pure JavaScript XSD + ISO Schematron validator with zero dependencies. Validates XRechnung, ZUGFeRD/Factur-X, eRechnung (ebInterface) and arbitrary xRepository standards in any V8 environment; compiles to a single embeddable file.",
+  "main": "dist/schematron-xsd-validator.js",
+  "scripts": {
+    "build": "node tools/build.js",
+    "test": "node tests/runner.js",
+    "test:unit": "node tests/runner.js tests/unit",
+    "test:integration": "node tests/runner.js tests/integration",
+    "fetch-fixtures": "node tools/fetch-fixtures.js",
+    "example": "node examples/validate-xrechnung.js"
+  },
+  "keywords": [
+    "schematron",
+    "xsd",
+    "xml",
+    "validation",
+    "xpath",
+    "xrechnung",
+    "zugferd",
+    "factur-x",
+    "erechnung",
+    "ebinterface",
+    "en16931",
+    "xrepository"
+  ],
+  "author": "Hauke and the schematronxsdjs authors",
+  "license": "MIT",
+  "private": true,
+  "engines": {
+    "node": ">=14"
+  },
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/hauksch/schematronxsdjs.git"
+  },
+  "bugs": {
+    "url": "https://github.com/hauksch/schematronxsdjs/issues"
+  },
+  "homepage": "https://github.com/hauksch/schematronxsdjs#readme"
+}

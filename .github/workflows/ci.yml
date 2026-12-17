@@ -1,0 +1,72 @@
+name: ci
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+    branches: [main]
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ci-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  check:
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    steps:
+      # SHA pinning (v6.0.0).
+      - uses: actions/checkout@1af3b93b6815bc44a9784bd300feb67ff0d1eeb3
+      # SHA pinning (v5.0.0).
+      - uses: actions/setup-node@a0853c24544627f65ddf259abe73b1d18a591444
+        with:
+          node-version: "22"
+          cache: npm
+      # The project has zero runtime and zero dev dependencies; the lockfile
+      # only pins the (empty) tree. Install without lifecycle scripts anyway —
+      # a hand-edited package.json adding a lifecycle script must not execute.
+      - run: npm ci --ignore-scripts
+      # Supply-chain gate: the dependency tree must stay EMPTY. Any added
+      # dependency defeats the "pure JavaScript, zero dependencies" contract
+      # and fails the build here (see audit.yml for the advisory scan).
+      - name: verify zero dependencies
+        run: |
+          count=$(node -e "const l=require('./package-lock.json'); const pkgs=Object.keys(l.packages||{}).filter(k=>k!==''); console.log(pkgs.length)")
+          echo "dependency packages in lockfile: $count"
+          test "$count" -eq "0" || { echo "::error::dependencies are not allowed in this repository"; exit 1; }
+      # Fixture cache keyed by the downloader script; restored before the
+      # fetch step (the action saves updates in its post step).
+      # SHA pinning (v4.2.4).
+      - uses: actions/cache@0400d5f644dc74513175e3cd8d07132dd4860809
+        with:
+          path: tests/data
+          key: fixtures-${{ hashFiles('tools/fetch-fixtures.js') }}
+      # Real-world conformance: official EN 16931 suite, KoSIT XRechnung
+      # schematron + UBL/CII schemas, ZUGFeRD samples, ebInterface. A failed
+      # fixture download skips the affected suites gracefully instead of
+      # failing the build on network flakiness.
+      - name: fetch real-world fixtures
+        run: node tools/fetch-fixtures.js
+      # Bundle contract: exactly one global factory, no host APIs — verified
+      # inside the test suite against a bare V8 sandbox.
+      - run: node tools/build.js
+      - run: npm test
+
+  embed:
+    # Prove the embedding contract outside Node: run the bundle in a plain
+    # V8 sandbox with an empty global object, then validate end-to-end.
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      # SHA pinning (v6.0.0).
+      - uses: actions/checkout@1af3b93b6815bc44a9784bd300feb67ff0d1eeb3
+      # SHA pinning (v5.0.0).
+      - uses: actions/setup-node@a0853c24544627f65ddf259abe73b1d18a591444
+        with:
+          node-version: "22"
+      - run: node tools/build.js
+      - name: evaluate in empty V8 sandbox and validate
+        run: node tools/sandbox-check.js

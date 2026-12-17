@@ -1,0 +1,57 @@
+name: release
+
+on:
+  push:
+    tags:
+      - "v*"
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+concurrency:
+  group: release-${{ github.ref }}
+  cancel-in-progress: false
+
+jobs:
+  bundle:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      # SHA pinning (v6.0.0).
+      - uses: actions/checkout@1af3b93b6815bc44a9784bd300feb67ff0d1eeb3
+      # SHA pinning (v5.0.0).
+      - uses: actions/setup-node@a0853c24544627f65ddf259abe73b1d18a591444
+        with:
+          node-version: "22"
+          cache: npm
+      - run: npm ci --ignore-scripts
+      # The single embeddable file is never committed; it is built fresh
+      # from the tagged sources and attached to the release.
+      - run: node tools/build.js
+      # The unit suite includes the bare-V8-sandbox contract tests; run them
+      # so a broken bundle can never reach a release.
+      - run: node tests/runner.js tests/unit
+      - name: rename artifact with version
+        run: |
+          version=$(node -e "console.log(require('./package.json').version)")
+          cp dist/schematron-xsd-validator.js "dist/schematron-xsd-validator-${version}.js"
+          sha256sum "dist/schematron-xsd-validator-${version}.js" > "dist/schematron-xsd-validator-${version}.js.sha256"
+      # SHA pinning (v2.3.3).
+      - uses: softprops/action-gh-release@6cbd405e2c4e67a21c47fa9e383d020e4e28b836
+        with:
+          files: |
+            dist/schematron-xsd-validator-*.js
+            dist/schematron-xsd-validator-*.js.sha256
+          body: |
+            Single-file build of `schematron-xsd-validator`. Evaluate the file
+            in a V8 context, then call the global `SchematronXsdValidator()`
+            factory exactly once to obtain the API object.
+
+            ```js
+            const api = SchematronXsdValidator();
+            const doc = api.parseDocument(xml);
+            const xsd = api.compileXsd({ files, entry: 'xsd/maindoc/UBL-Invoice-2.1.xsd' });
+            console.log(api.validateXsd(doc, xsd));
+            ```
+          generate_release_notes: true
