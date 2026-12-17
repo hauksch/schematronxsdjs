@@ -127,7 +127,7 @@
     !rel ? baseUri : isAbsoluteish(rel) ? rel : normalizePath((baseUri || '').replace(/[^/]*$/, '') + rel);
 
   NS.Util = {
-    VERSION: '1.1.1',
+    VERSION: '1.2.0',
     ValidationError,
     hasOwn,
     isXmlWhitespace,

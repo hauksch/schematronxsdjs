@@ -1,6 +1,6 @@
 {
   "name": "schematronxsdjs",
-  "version": "1.1.0",
+  "version": "1.2.0",
   "description": "Pure JavaScript XSD + ISO Schematron validator with zero dependencies. Validates XRechnung, ZUGFeRD/Factur-X, eRechnung (ebInterface) and arbitrary xRepository standards in any V8 environment; compiles to a single embeddable file.",
   "main": "dist/schematron-xsd-validator.js",
   "scripts": {

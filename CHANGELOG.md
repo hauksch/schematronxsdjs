@@ -40,3 +40,33 @@
   collapsed the schematron let/assert evaluation into shared helpers,
   removed verbose docblocks
 - Self-contained XRechnung 3.0 example with cached schematron (no downloads)
+
+## 1.2.0 — 2026-12-17
+
+### Security
+
+- CRITICAL: entity expansion budget (10 MB) prevents billion-laughs OOM;
+  budget tracked during expansion, not after
+- HIGH: 64 KB value cap on regex matching in xs:pattern facets and
+  fn:matches/fn:replace/fn:tokenize (ReDoS mitigation)
+- MEDIUM: 2048 nesting depth limit in XML parser + RangeError catch
+- MEDIUM: 512 nesting depth limit in XPath parser + RangeError catch
+- MEDIUM: RangeError caught in schematron let/assert evaluation loops
+- 19 security regression tests (tests/unit/security.test.js)
+
+### Added
+
+- Self-contained XRechnung 3.0 example (npm run example): caches both the
+  KoSIT schematron rules and the UBL 2.1 XSD tree (14 files) so it runs
+  fully offline; includes OASIS/KoSIT license attribution (NOTICE.md)
+- Performance benchmark (npm run benchmark): parse/XSD/schematron/
+  combined throughput for 1/30/500-line invoices
+
+### Changed
+
+- 15% bundle size reduction (253 -> 217 KiB) via code trimming
+- 15-400% speedup: namespace scope copy-on-write (3-4x faster XML parse),
+  XPath evaluatePath fast path, sorted-check fast path, cached hasOwn
+- LICENSE: MIT (was Apache-2.0)
+- CI: ci.yml (build + test + example), audit.yml (zero-dep gate +
+  bundle host-API scan), release.yml (build + attach bundle on tags)
