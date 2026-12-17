@@ -9,7 +9,8 @@
     "test:unit": "node tests/runner.js tests/unit",
     "test:integration": "node tests/runner.js tests/integration",
     "fetch-fixtures": "node tools/fetch-fixtures.js",
-    "example": "node examples/validate-xrechnung.js"
+    "example": "node examples/xrechnung-3.0.js",
+    "cache-xrechnung-schematron": "node tools/cache-xrechnung-schematron.js"
   },
   "keywords": [
     "schematron",

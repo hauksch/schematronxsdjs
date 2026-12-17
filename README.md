@@ -65,7 +65,7 @@ also guards `module.exports`, so `require()` works in Node.
 | `tools/build.js`         | Zero-dependency bundler producing `dist/schematron-xsd-validator.js`                                                                 |
 | `tools/fetch-fixtures.js`| Downloads the real standards for the test suite (KoSIT, EN 16931, ZUGFeRD, ebInterface)                                              |
 | `tests/`                 | Zero-dependency test runner; unit suites + real-world integration suites                                                             |
-| `examples/`              | Runnable example: validate an invoice against UBL XSD + XRechnung schematron                                                         |
+| `examples/xrechnung-3.0/`| Cached XRechnung 3.0 schematron (KoSIT BR-DE rules) + sample invoice — self-contained, no downloads                                   |
 
 ## Running
 
@@ -74,7 +74,7 @@ npm run build           # build dist/schematron-xsd-validator.js
 npm test                # unit + integration (skips cleanly if fixtures absent)
 npm run fetch-fixtures  # download real standards (~50 MB into tests/data/)
 QUICK=1 npm test        # skip the large conformance suites
-node examples/validate-xrechnung.js <invoice.xml>
+npm run example         # XRechnung 3.0 example (schematron cached - no downloads)
 ```
 
 ## API overview
@@ -96,33 +96,37 @@ Undocumented but useful: `api.Xml.*` (node helpers, `nodePath`, `serialize`),
 `api.XPath.*` (standalone XPath evaluation), `api.DateTime` (XSD date/time
 validation), `api._internal` (engine internals for tests).
 
-### Validating XRechnung (official KoSIT artifacts)
+### Validating XRechnung 3.0 (pinned example)
 
-```js
-const api = SchematronXsdValidator();
-const doc = api.parseDocument(invoiceXml);
+The example validates documents against one specific guideline version,
+`urn:cen.eu:en16931:2017#compliant#urn:xeinkauf.de:kosit:xrechnung_3.0`.
+The official KoSIT schematron is cached in
+`examples/xrechnung-3.0/schematron-xrechnung-3.0.2.json` — no downloads:
 
-const xsd = api.compileXsd({ files, entry: 'xsd/maindoc/UBL-Invoice-2.1.xsd' });
-
-// The official .sch files reference build-time variables (XR-*); extract
-// them from the shipped compiled XSLT and inject them:
-const sch = api.compileSchematron(files['schematron/ubl/XRechnung-UBL-validation.sch'], {
-  files,                                  // for <sch:include href="..."/>
-  baseUri: 'schematron/ubl/XRechnung-UBL-validation.sch',
-  injectLets,                             // { XR-CIUS-ID: "...", XR-IBAN-REGEX: "...", ... }
-});
-
-const xsdResult = api.validateXsd(doc, xsd);          // { valid, errors[] }
-const schResult = api.validateSchematron(doc, sch);   // { valid, failedAsserts[] }
-for (const a of schResult.failedAsserts) {
-  console.log(a.id, a.role, a.location, '-', a.text);
-}
+```bash
+npm run build
+npm run example                                   # bundled sample invoice
+npm run example path/to/invoice.xml               # your own document
 ```
 
-See `examples/validate-xrechnung.js` for the complete, runnable version. The
-same pattern works for ZUGFeRD/Factur-X (CII D16B schemas +
-`EN16931-CII-validation.sch`), ebInterface and any other XSD + Schematron
-combination.
+The example reads the document's `cbc:CustomizationID` and refuses to run
+against a different XRechnung version (scenario matching, as KoSIT's own
+validator does). It prints each violated rule with id, location and text:
+
+```text
+XRechnung 3.0 — XRechnung 3.0.2 (sample-invoice.xml)
+INVALID — 1 business rule violation(s):
+  BR-DE-1 /ubl:Invoice
+    [BR-DE-1] Eine Rechnung (INVOICE) muss Angaben zu "PAYMENT INSTRUCTIONS" (BG-16) enthalten.
+```
+
+Doing it manually instead of using the cache: compile the schematron with
+`injectLets` carrying the build-time variables (XR-*) that KoSIT injects when
+compiling the rules — extract them from the compiled XSLT that ships next to
+the `.sch` (see `tools/cache-xrechnung-schematron.js` for the extraction and
+`tests/integration/helpers.js` for the same logic used by the test suites).
+Regenerate the cache for future KoSIT versions with
+`npm run cache-xrechnung-schematron`.
 
 ## What is supported
 

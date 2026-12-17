@@ -53,6 +53,9 @@ jobs:
       # Bundle contract: exactly one global factory, no host APIs — verified
       # inside the test suite against a bare V8 sandbox.
       - run: node tools/build.js
+      # The self-contained XRechnung 3.0 example (cached schematron, no
+      # fixtures) must stay runnable and accept the bundled sample.
+      - run: node examples/xrechnung-3.0.js
       - run: npm test
 
   embed:
