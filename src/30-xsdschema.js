@@ -1,8 +1,3 @@
-// ==================== XSD schema set ====================
-// Assembly of XML Schema documents into a component set: global elements,
-// types, attributes, attribute groups, groups; include/import resolution
-// (with chameleon includes); lazy interpretation of declarations with
-// memoization; the complete built-in datatype library.
 
 (function (NS) {
   'use strict';
@@ -73,8 +68,6 @@
   }
 
   function lexBase64(v) {
-    // allow whitespace between groups; total length (incl. padding) must be
-    // a multiple of four, padding only at the very end (1 or 2 '=')
     let total = 0;
     let pad = 0;
     let padSeen = false;
@@ -116,65 +109,60 @@
     return true;
   }
 
-  /**
-   * Built-in datatype table. `lexical` validates the value; `ws` is the
-   * whiteSpace normalization the type applies.
-   */
-  const BUILTINS = {
+  const B = (name, base, ws, lexical, extra) =>
+    Object.assign({ name, base, ws, lexical }, extra || {});
+  const int = (v) => intInRange(v, null, null);
+  const dateType = (kind) => (v) => DateTime.isValid(kind, v);
+  const listType = (name, base) => B(name, base, 'collapse', null, { list: true, item: base });
+
+  const BUILTINS = Object.assign({
     anyType: { name: 'anyType', special: true },
     anySimpleType: { name: 'anySimpleType', special: true },
-
-    string: { name: 'string', base: null, ws: 'preserve', lexical: () => true },
-    normalizedString: { name: 'normalizedString', base: 'string', ws: 'replace', lexical: () => true },
-    token: { name: 'token', base: 'normalizedString', ws: 'collapse', lexical: () => true },
-    language: { name: 'language', base: 'token', ws: 'collapse', lexical: (v) => /^[a-zA-Z]{1,8}(-[a-zA-Z0-9]{1,8})*$/.test(v) },
-    Name: { name: 'Name', base: 'token', ws: 'collapse', lexical: lexName },
-    NCName: { name: 'NCName', base: 'Name', ws: 'collapse', lexical: lexNcName },
-    ID: { name: 'ID', base: 'NCName', ws: 'collapse', lexical: lexNcName },
-    IDREF: { name: 'IDREF', base: 'NCName', ws: 'collapse', lexical: lexNcName },
-    NMTOKEN: { name: 'NMTOKEN', base: 'token', ws: 'collapse', lexical: lexNmtoken },
-    ENTITY: { name: 'ENTITY', base: 'NCName', ws: 'collapse', lexical: lexNcName },
-
-    decimal: { name: 'decimal', base: null, ws: 'collapse', lexical: lexDecimal },
-    integer: { name: 'integer', base: 'decimal', ws: 'collapse', lexical: (v) => intInRange(v, null, null) },
-    nonPositiveInteger: { name: 'nonPositiveInteger', base: 'integer', ws: 'collapse', lexical: (v) => intInRange(v, null, 0) },
-    negativeInteger: { name: 'negativeInteger', base: 'nonPositiveInteger', ws: 'collapse', lexical: (v) => intInRange(v, null, -1) },
-    long: { name: 'long', base: 'integer', ws: 'collapse', lexical: (v) => intInRange(v, '-9223372036854775808', '9223372036854775807') },
-    int: { name: 'int', base: 'long', ws: 'collapse', lexical: (v) => intInRange(v, '-2147483648', '2147483647') },
-    short: { name: 'short', base: 'int', ws: 'collapse', lexical: (v) => intInRange(v, '-32768', '32767') },
-    byte: { name: 'byte', base: 'short', ws: 'collapse', lexical: (v) => intInRange(v, '-128', '127') },
-    nonNegativeInteger: { name: 'nonNegativeInteger', base: 'integer', ws: 'collapse', lexical: (v) => intInRange(v, 0, null) },
-    unsignedLong: { name: 'unsignedLong', base: 'nonNegativeInteger', ws: 'collapse', lexical: (v) => intInRange(v, 0, '18446744073709551615') },
-    unsignedInt: { name: 'unsignedInt', base: 'unsignedLong', ws: 'collapse', lexical: (v) => intInRange(v, 0, '4294967295') },
-    unsignedShort: { name: 'unsignedShort', base: 'unsignedInt', ws: 'collapse', lexical: (v) => intInRange(v, 0, '65535') },
-    unsignedByte: { name: 'unsignedByte', base: 'unsignedShort', ws: 'collapse', lexical: (v) => intInRange(v, 0, '255') },
-    positiveInteger: { name: 'positiveInteger', base: 'nonNegativeInteger', ws: 'collapse', lexical: (v) => intInRange(v, 1, null) },
-
-    float: { name: 'float', base: null, ws: 'collapse', lexical: lexFloatDouble },
-    double: { name: 'double', base: null, ws: 'collapse', lexical: lexFloatDouble },
-    boolean: { name: 'boolean', base: null, ws: 'collapse', lexical: lexBoolean },
-
-    date: { name: 'date', base: null, ws: 'collapse', lexical: (v) => DateTime.isValid('date', v) },
-    dateTime: { name: 'dateTime', base: null, ws: 'collapse', lexical: (v) => DateTime.isValid('dateTime', v) },
-    time: { name: 'time', base: null, ws: 'collapse', lexical: (v) => DateTime.isValid('time', v) },
-    duration: { name: 'duration', base: null, ws: 'collapse', lexical: (v) => DateTime.isValid('duration', v) },
-    gYear: { name: 'gYear', base: null, ws: 'collapse', lexical: (v) => DateTime.isValid('gYear', v) },
-    gYearMonth: { name: 'gYearMonth', base: null, ws: 'collapse', lexical: (v) => DateTime.isValid('gYearMonth', v) },
-    gMonth: { name: 'gMonth', base: null, ws: 'collapse', lexical: (v) => DateTime.isValid('gMonth', v) },
-    gMonthDay: { name: 'gMonthDay', base: null, ws: 'collapse', lexical: (v) => DateTime.isValid('gMonthDay', v) },
-    gDay: { name: 'gDay', base: null, ws: 'collapse', lexical: (v) => DateTime.isValid('gDay', v) },
-
-    anyURI: { name: 'anyURI', base: null, ws: 'collapse', lexical: lexAnyUri },
-    base64Binary: { name: 'base64Binary', base: null, ws: 'collapse', lexical: lexBase64 },
-    hexBinary: { name: 'hexBinary', base: null, ws: 'collapse', lexical: lexHexBinary },
-    QName: { name: 'QName', base: null, ws: 'collapse', lexical: lexQName },
-    NOTATION: { name: 'NOTATION', base: null, ws: 'collapse', lexical: lexQName },
-
-    // list types
-    NMTOKENS: { name: 'NMTOKENS', base: 'NMTOKEN', list: true, ws: 'collapse', lexical: null, item: 'NMTOKEN' },
-    IDREFS: { name: 'IDREFS', base: 'IDREF', list: true, ws: 'collapse', lexical: null, item: 'IDREF' },
-    ENTITIES: { name: 'ENTITIES', base: 'ENTITY', list: true, ws: 'collapse', lexical: null, item: 'ENTITY' },
-  };
+    string: B('string', null, 'preserve', () => true),
+    normalizedString: B('normalizedString', 'string', 'replace', () => true),
+    token: B('token', 'normalizedString', 'collapse', () => true),
+    language: B('language', 'token', 'collapse', (v) => /^[a-zA-Z]{1,8}(-[a-zA-Z0-9]{1,8})*$/.test(v)),
+    Name: B('Name', 'token', 'collapse', lexName),
+    NCName: B('NCName', 'Name', 'collapse', lexNcName),
+    ID: B('ID', 'NCName', 'collapse', lexNcName),
+    IDREF: B('IDREF', 'NCName', 'collapse', lexNcName),
+    NMTOKEN: B('NMTOKEN', 'token', 'collapse', lexNmtoken),
+    ENTITY: B('ENTITY', 'NCName', 'collapse', lexNcName),
+    decimal: B('decimal', null, 'collapse', lexDecimal),
+    integer: B('integer', 'decimal', 'collapse', int),
+    nonPositiveInteger: B('nonPositiveInteger', 'integer', 'collapse', (v) => intInRange(v, null, 0)),
+    negativeInteger: B('negativeInteger', 'nonPositiveInteger', 'collapse', (v) => intInRange(v, null, -1)),
+    long: B('long', 'integer', 'collapse', (v) => intInRange(v, '-9223372036854775808', '9223372036854775807')),
+    int: B('int', 'long', 'collapse', (v) => intInRange(v, '-2147483648', '2147483647')),
+    short: B('short', 'int', 'collapse', (v) => intInRange(v, '-32768', '32767')),
+    byte: B('byte', 'short', 'collapse', (v) => intInRange(v, '-128', '127')),
+    nonNegativeInteger: B('nonNegativeInteger', 'integer', 'collapse', (v) => intInRange(v, 0, null)),
+    unsignedLong: B('unsignedLong', 'nonNegativeInteger', 'collapse', (v) => intInRange(v, 0, '18446744073709551615')),
+    unsignedInt: B('unsignedInt', 'unsignedLong', 'collapse', (v) => intInRange(v, 0, '4294967295')),
+    unsignedShort: B('unsignedShort', 'unsignedInt', 'collapse', (v) => intInRange(v, 0, '65535')),
+    unsignedByte: B('unsignedByte', 'unsignedShort', 'collapse', (v) => intInRange(v, 0, '255')),
+    positiveInteger: B('positiveInteger', 'nonNegativeInteger', 'collapse', (v) => intInRange(v, 1, null)),
+    float: B('float', null, 'collapse', lexFloatDouble),
+    double: B('double', null, 'collapse', lexFloatDouble),
+    boolean: B('boolean', null, 'collapse', lexBoolean),
+    date: B('date', null, 'collapse', dateType('date')),
+    dateTime: B('dateTime', null, 'collapse', dateType('dateTime')),
+    time: B('time', null, 'collapse', dateType('time')),
+    duration: B('duration', null, 'collapse', dateType('duration')),
+    gYear: B('gYear', null, 'collapse', dateType('gYear')),
+    gYearMonth: B('gYearMonth', null, 'collapse', dateType('gYearMonth')),
+    gMonth: B('gMonth', null, 'collapse', dateType('gMonth')),
+    gMonthDay: B('gMonthDay', null, 'collapse', dateType('gMonthDay')),
+    gDay: B('gDay', null, 'collapse', dateType('gDay')),
+    anyURI: B('anyURI', null, 'collapse', lexAnyUri),
+    base64Binary: B('base64Binary', null, 'collapse', lexBase64),
+    hexBinary: B('hexBinary', null, 'collapse', lexHexBinary),
+    QName: B('QName', null, 'collapse', lexQName),
+    NOTATION: B('NOTATION', null, 'collapse', lexQName),
+    NMTOKENS: listType('NMTOKENS', 'NMTOKEN'),
+    IDREFS: listType('IDREFS', 'IDREF'),
+    ENTITIES: listType('ENTITIES', 'ENTITY'),
+  });
 
   function isBuiltin(ns, local) {
     return ns === XSD_NS && U.hasOwn(BUILTINS, local);
@@ -192,8 +180,6 @@
       // namespace uri -> components
       this.namespaces = new Map();
       this.memo = new Map(); // source node -> compiled component
-      // xsd:element nodes are interpreted as particles AND as element
-      // declarations - keep separate caches to avoid key collisions
       this.particleMemo = new Map();
       this.errors = [];
       this.loadedDocs = new Set();
@@ -231,13 +217,10 @@
       return null;
     }
 
-    /** Load schema documents. entry: path(s) or text(s). */
     load(entries, baseUri) {
       const list = Array.isArray(entries) ? entries : [entries];
       for (const e of list) {
         if (typeof e === 'string') {
-          // heuristic: anything containing XML markup is schema text,
-          // otherwise it is a path key into the file map / loader
           if (e.includes('<') && e.includes('>')) {
             this.loadText(e, baseUri || '');
           } else {
@@ -337,74 +320,42 @@
 
       for (const child of Xml.childElements(root)) {
         if (child.ns !== XSD_NS) continue;
-        switch (child.local) {
-          case 'element': {
-            if (!entry) {
-              this.error(`global element in schema without targetNamespace is not supported`);
-              continue;
+        const name = attrVal(child, 'name');
+        if (child.local === 'element') {
+          if (!entry) {
+            this.error(`global element in schema without targetNamespace is not supported`);
+            continue;
+          }
+          if (!name) continue; // local declarations handled elsewhere
+          const decl = this.interpretElementDecl(child, { targetNs, efd, afd, scope: 'global' });
+          entry.elements.set(name, decl);
+          const sg = attrVal(child, 'substitutionGroup');
+          if (sg) {
+            const head = this.resolveQName(sg, child, targetNs);
+            if (head) {
+              const key = head.ns + '#' + head.local;
+              if (!this.substGroups.has(key)) this.substGroups.set(key, []);
+              this.substGroups.get(key).push({ name, ns: targetNs, decl });
             }
-            const name = attrVal(child, 'name');
-            if (!name) continue; // local declarations handled elsewhere
-            const decl = this.interpretElementDecl(child, {
-              targetNs, efd, afd, scope: 'global',
-            });
-            entry.elements.set(name, decl);
-            // substitution group index
-            const sg = attrVal(child, 'substitutionGroup');
-            if (sg) {
-              const resolvedQ = this.resolveQName(sg, child, targetNs);
-              if (resolvedQ) {
-                const key = resolvedQ.ns + '#' + resolvedQ.local;
-                if (!this.substGroups.has(key)) this.substGroups.set(key, []);
-                this.substGroups.get(key).push({ name, ns: targetNs, decl });
-              }
-            }
-            break;
           }
-          case 'complexType': {
-            const name = attrVal(child, 'name');
-            if (!name) continue;
-            entry.types.set(name, this.interpretComplexType(child, { targetNs, efd, afd }));
-            break;
-          }
-          case 'simpleType': {
-            const name = attrVal(child, 'name');
-            if (!name) continue;
-            entry.types.set(name, this.interpretSimpleType(child, { targetNs, efd, afd }));
-            break;
-          }
-          case 'attribute': {
-            const name = attrVal(child, 'name');
-            if (!name || !entry) continue;
-            entry.attributes.set(name, this.interpretAttribute(child, { targetNs, efd, afd, scope: 'global' }));
-            break;
-          }
-          case 'attributeGroup': {
-            const name = attrVal(child, 'name');
-            if (!name || !entry) continue;
-            entry.attrGroups.set(name, this.interpretAttrGroup(child, { targetNs, efd, afd }));
-            break;
-          }
-          case 'group': {
-            const name = attrVal(child, 'name');
-            if (!name || !entry) continue;
-            entry.groups.set(name, this.interpretGroupDef(child, { targetNs, efd, afd }));
-            break;
-          }
-          default:
-            // annotation, notation, etc. - ignored
-            break;
+          continue;
         }
+        const registry = {
+          complexType: ['types', this.interpretComplexType],
+          simpleType: ['types', this.interpretSimpleType],
+          attribute: ['attributes', this.interpretAttribute],
+          attributeGroup: ['attrGroups', this.interpretAttrGroup],
+          group: ['groups', this.interpretGroupDef],
+        }[child.local];
+        if (!registry || !name || !entry) continue;
+        const [map, method] = registry;
+        const scope = child.local === 'attribute' ? { targetNs, efd, afd, scope: 'global' } : { targetNs, efd, afd };
+        entry[map].set(name, method.call(this, child, scope));
       }
     }
 
     // ---- QName resolution against schema scope ----
 
-    /**
-     * Resolve a QName used inside a schema document. Per XML Schema rules,
-     * unprefixed QNames in component references (type=, ref=, base=, ...)
-     * resolve against the containing schema's target namespace.
-     */
     resolveQName(qname, srcNode, defaultNs) {
       if (!qname) return null;
       const { prefix, local } = U.splitQName(qname.trim());
@@ -428,32 +379,18 @@
 
     // ---- component lookup ----
 
-    findElement(ns, local) {
+    findIn(map, ns, local) {
       const e = this.namespaces.get(ns || '');
-      return e ? e.elements.get(local) || null : null;
+      return e ? (e[map].get(local) || null) : null;
     }
 
+    findElement(ns, local) { return this.findIn('elements', ns, local); }
+    findAttribute(ns, local) { return this.findIn('attributes', ns, local); }
+    findAttrGroup(ns, local) { return this.findIn('attrGroups', ns, local); }
+    findGroup(ns, local) { return this.findIn('groups', ns, local); }
     findType(ns, local) {
-      if (isBuiltin(ns, local)) {
-        return this.builtinType(local);
-      }
-      const e = this.namespaces.get(ns || '');
-      return e ? e.types.get(local) || null : null;
-    }
-
-    findAttribute(ns, local) {
-      const e = this.namespaces.get(ns || '');
-      return e ? e.attributes.get(local) || null : null;
-    }
-
-    findAttrGroup(ns, local) {
-      const e = this.namespaces.get(ns || '');
-      return e ? e.attrGroups.get(local) || null : null;
-    }
-
-    findGroup(ns, local) {
-      const e = this.namespaces.get(ns || '');
-      return e ? e.groups.get(local) || null : null;
+      if (isBuiltin(ns, local)) return this.builtinType(local);
+      return this.findIn('types', ns, local);
     }
 
     builtinType(local) {
@@ -564,7 +501,6 @@
       return decl;
     }
 
-    /** Resolve an element reference decl to the global declaration. */
     resolveElementRef(decl) {
       if (!decl.isRef || !decl.refQ) return decl;
       return this.findElement(decl.refQ.ns, decl.refQ.local);
@@ -717,7 +653,6 @@
       return st;
     }
 
-    /** Fully flatten a simple type: base chain + facets. */
     resolveSimpleType(st) {
       if (st.resolved) return st.resolved;
       if (st.isResolved) return st; // already fully resolved
@@ -799,8 +734,6 @@
         return a;
       }
       const name = attrVal(src, 'name');
-      // local attributes default to the schema's attributeFormDefault;
-      // global attribute declarations are always qualified
       const form = attrVal(src, 'form') || (ctx.scope === 'global' ? 'qualified' : (ctx.afd || 'unqualified'));
       a.name = name;
       a.ns = form === 'qualified' ? ctx.targetNs : null;
@@ -891,7 +824,6 @@
       return p;
     }
 
-    /** Expand a particle (resolving group refs) with occurrence multiplication. */
     expandParticle(p, depth) {
       depth = depth || 0;
       if (depth > 24) throw new XsdSchemaError('group reference nesting too deep');
@@ -937,7 +869,6 @@
       return p;
     }
 
-    /** Build the substitution-group expansion of a head element name. */
     membersOfHead(ns, local, depth) {
       depth = depth || 0;
       const key = (ns || '') + '#' + local;

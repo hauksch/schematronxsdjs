@@ -28,3 +28,15 @@
   invalid samples)
 - Zero-dependency tooling: bundler, fixture downloader, test runner, runnable
   XRechnung validation example
+
+## 1.1.0 — 2026-12-17
+
+### Changed
+
+- ~15% bundle size reduction (253 → 217 KiB) via code trimming: consolidated
+  the XPath precedence chain into a generic infix loop, merged duplicate
+  quantifier/closure walkers, table-driven built-in datatype registry and
+  facet checks, unified schema component dispatch and finder methods,
+  collapsed the schematron let/assert evaluation into shared helpers,
+  removed verbose docblocks
+- Self-contained XRechnung 3.0 example with cached schematron (no downloads)

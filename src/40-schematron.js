@@ -1,9 +1,3 @@
-// ==================== ISO Schematron ====================
-// Compiler and validator for ISO Schematron (http://purl.oclc.org/dsdl/schematron).
-// Supports: includes, abstract patterns (is-a + params), abstract rules
-// (extends + params), let variables at schema/pattern/rule scope, phases,
-// diagnostics, rich assertion messages (value-of, name, emph, span, dir),
-// and both sch:assert and sch:report.
 
 (function (NS) {
   'use strict';
@@ -49,12 +43,6 @@
   // $param substitution (lexical, skips string literals)
   // ------------------------------------------------------------------
 
-  /**
-   * For relative path contexts (and unions of them), produce an AST variant
-   * evaluated from the document root with an implicit descendant-or-self
-   * step. Returns null when the expression is already absolute or not a
-   * node-selecting pattern.
-   */
   function buildDescendantVariant(ast) {
     if (!ast) return null;
     if (ast.t === 'path' && ast.start.kind === 'self') {
@@ -106,8 +94,6 @@
         let j = i + 1;
         while (j < len && /[A-Za-z0-9_.\-]/.test(text[j])) j++;
         const name = text.slice(i + 1, j);
-        // real-world schematrons (EN 16931) use param names with trailing
-        // spaces, matched against equally-spaced references
         let spaces = '';
         while (j < len && text[j] === ' ') { spaces += ' '; j++; }
         if (name && spaces && U.hasOwn(params, name + spaces)) {
@@ -155,7 +141,6 @@
       return null;
     }
 
-    /** Parse a schematron document (string) and resolve sch:include. */
     parseWithIncludes(input, baseUri, seen) {
       seen = seen || new Set();
       const normBase = U.normalizePath(baseUri || '');
@@ -188,9 +173,6 @@
           const inc = Xml.parse(content, {});
           const incRoot = inc.documentElement;
           const idx = el.children.indexOf(c);
-          // Per ISO Schematron, the include element is replaced by the
-          // included element itself (pattern/rule/phase/diagnostics/...);
-          // a sch:schema root is flattened (its children are spliced in).
           const insert =
             isSch(incRoot, 'schema') ? incRoot.children.slice() : [incRoot];
           el.children.splice(idx, 1, ...insert);
@@ -340,12 +322,6 @@
       }
     }
 
-    /**
-     * Compile embedded function definitions. Real-world schematrons (KoSIT,
-     * PEPPOL) carry XSLT functions either as <xsl:function> or as
-     * <function xmlns="...XSL/Transform">. Supported body instructions:
-     * param, variable (with @select or text content), sequence (the result).
-     */
     compileFunctions(schema, compiled, opts) {
       compiled.functions = compiled.functions || Object.create(null);
       const fnEls = [];
@@ -547,9 +523,6 @@
         const localParams = Object.create(null);
         if (applyParams) Object.assign(localParams, applyParams);
         if (!abstractExpansion) {
-          // param elements directly on this rule override inherited params;
-          // on abstract rules they are only defaults and were already folded
-          // into the merged param set by the extender.
           for (const p of childEls(sourceEl, 'param')) {
             const name = attr(p, 'name');
             const value = attr(p, 'value');
@@ -573,8 +546,6 @@
               });
               continue;
             }
-            // precedence: abstract rule defaults < enclosing rule params <
-            // the extends element's own param children
             const merged = Object.create(null);
             for (const p of childEls(abstract, 'param')) {
               const name = attr(p, 'name');
@@ -612,11 +583,6 @@
       if (NS.Schematron.debug) NS.Schematron.debug('rule', 'contextDone', contextStr);
       const contextAst = this.parseExpr(contextStr, 'rule/@context', ruleEl);
 
-      // Rule contexts are XSLT-style match patterns: a RELATIVE path selects
-      // matching nodes anywhere in the document. Implement by prepending an
-      // implicit descendant-or-self::node() step, as the schematron skeleton
-      // effectively does via apply-templates. Unions get the treatment per
-      // operand (e.g. context="cac:InvoiceLine | cac:CreditNoteLine").
       const contextAstDescendant = buildDescendantVariant(contextAst);
 
       return {
@@ -768,101 +734,60 @@
       return { ok: false, valid: false, errors: [{ message: e.message }] };
     }
 
+    let globalVars = null; // schema-level lets (assigned after evaluation below)
     const evalIn = (ast, ctxNode, vars, exprForError) => {
       const ctx = new NS.XPathEval.Context(
-        ctxNode,
-        1,
-        1,
-        vars || null,
-        root,
-        exprForError || null,
-        nsBindings,
-        compiled.functions,
-        schemaVars
+        ctxNode, 1, 1, vars || null, root, exprForError || null,
+        nsBindings, compiled.functions, globalVars
       );
       return NS.XPathEval.evaluate(ast, ctx);
     };
 
-    // schema-level lets
-    let schemaVars = null;
-    if (compiled.letVars.length > 0) {
-      schemaVars = Object.create(null);
-      for (const v of compiled.letVars) {
+    // let evaluation helper: shared by schema/pattern/rule scopes
+    const evalLets = (lets, ctxNode, baseVars, label, patternId) => {
+      if (!lets.length) return baseVars;
+      const vars = Object.create(baseVars || null);
+      for (const v of lets) {
         try {
-          schemaVars[v.name] = evalIn(v.ast, root, schemaVars);
+          vars[v.name] = evalIn(v.ast, ctxNode, vars, label);
         } catch (e) {
-          errors.push({ message: `schema let ${v.name}: ${e.message}` });
-          schemaVars[v.name] = null;
+          errors.push({ message: `${label} let ${v.name}: ${e.message}`, pattern: patternId });
+          vars[v.name] = null;
         }
       }
-    }
+      return vars;
+    };
+
+    // schema-level lets
+    const schemaVars = evalLets(compiled.letVars, root, null, 'schema', null);
+    globalVars = schemaVars; // now visible to pattern/rule/function evaluation
 
     for (const pattern of patterns) {
-      // pattern-level lets
-      let patternVars = schemaVars;
-      if (pattern.letVars.length > 0) {
-        patternVars = Object.create(schemaVars || null);
-        for (const v of pattern.letVars) {
-          try {
-            patternVars[v.name] = evalIn(v.ast, root, patternVars);
-          } catch (e) {
-            errors.push({ message: `pattern ${pattern.id} let ${v.name}: ${e.message}` });
-            patternVars[v.name] = null;
-          }
-        }
-      }
+      const patternVars = evalLets(pattern.letVars, root, schemaVars, `pattern ${pattern.id}`, pattern.id);
 
-      // determine which rule fires for each context node (document order,
-      // first matching rule wins per ISO Schematron)
-      const fired = new Map(); // node -> rule
+      const fired = new Map(); // node index -> {node, rule}
       for (const rule of pattern.rules) {
         let nodes;
         try {
-          const ast = rule.contextAstDescendant || rule.contextAst;
-          const result = evalIn(ast, root, patternVars, rule.contextStr);
+          const result = evalIn(rule.contextAstDescendant || rule.contextAst, root, patternVars, rule.contextStr);
           nodes = Array.isArray(result) ? result : [result];
-          for (const n of nodes) {
-            if (!(n && typeof n === 'object' && n.kind)) {
-              errors.push({
-                message: `rule context '${rule.contextStr}' did not select nodes`,
-                pattern: pattern.id,
-              });
-              nodes = [];
-              break;
-            }
+          if (!nodes.every((n) => n && typeof n === 'object' && n.kind)) {
+            errors.push({ message: `rule context '${rule.contextStr}' did not select nodes`, pattern: pattern.id });
+            continue;
           }
         } catch (e) {
-          errors.push({
-            message: `error evaluating rule context '${rule.contextStr}': ${e.message}`,
-            pattern: pattern.id,
-          });
+          errors.push({ message: `error evaluating rule context '${rule.contextStr}': ${e.message}`, pattern: pattern.id });
           continue;
         }
         for (const node of nodes) {
-          if (!fired.has(node.index)) {
-            fired.set(node.index, { node, rule });
-          }
+          if (!fired.has(node.index)) fired.set(node.index, { node, rule });
         }
       }
 
       // evaluate fired rules in document order
       const firedList = Array.from(fired.values()).sort((a, b) => a.node.index - b.node.index);
       for (const { node, rule } of firedList) {
-        let vars = patternVars;
-        if (rule.lets.length > 0) {
-          vars = Object.create(patternVars || null);
-          for (const v of rule.lets) {
-            try {
-              vars[v.name] = evalIn(v.ast, node, vars, rule.contextStr);
-            } catch (e) {
-              errors.push({
-                message: `rule let ${v.name}: ${e.message}`,
-                pattern: pattern.id,
-              });
-              vars[v.name] = null;
-            }
-          }
-        }
+        const vars = evalLets(rule.lets, node, patternVars, 'rule', pattern.id);
         for (const a of rule.asserts) {
           let result;
           try {
@@ -870,9 +795,7 @@
           } catch (e) {
             errors.push({
               message: `error evaluating test '${a.testStr}': ${e.message}`,
-              pattern: pattern.id,
-              ruleId: rule.id,
-              assertId: a.id,
+              pattern: pattern.id, ruleId: rule.id, assertId: a.id,
             });
             continue;
           }

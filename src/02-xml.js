@@ -1,9 +1,7 @@
 // ==================== XML parser ====================
-// Namespace-aware, well-formedness checking XML parser producing a simple
-// DOM-like tree. Supports: processing instructions, comments, CDATA,
-// DOCTYPE with internal subset (entity declarations), predefined + numeric +
-// internal entities, namespace declarations and resolution, attribute-value
-// normalization, UTF-8 byte input decoding, and line/column tracking.
+// Namespace-aware, well-formedness checking parser producing a simple
+// DOM-like tree: entities, CDATA, comments, PIs, DOCTYPE internal subset,
+// UTF-8 byte input, attribute-value normalization, line/column tracking.
 
 (function (NS) {
   'use strict';
@@ -28,89 +26,48 @@
     }
   }
 
-  // ------------------------------------------------------------------
-  // Node helpers
-  // ------------------------------------------------------------------
-
   function nodeStringValue(node) {
-    switch (node.kind) {
-      case 'root':
-      case 'element': {
-        let s = '';
-        const stack = node.children.slice();
-        while (stack.length) {
-          const n = stack.pop();
-          if (n.kind === 'text') s = n.value + s;
-          else if (n.kind === 'element') {
-            for (const c of n.children) stack.push(c);
-          }
-        }
-        return s;
-      }
-      case 'attr':
-      case 'text':
-      case 'comment':
-      case 'pi':
-        return node.value;
-      default:
-        return '';
+    if (node.kind === 'attr' || node.kind === 'text' || node.kind === 'comment' || node.kind === 'pi') {
+      return node.value;
     }
+    let s = '';
+    const stack = node.children.slice();
+    while (stack.length) {
+      const n = stack.pop();
+      if (n.kind === 'text') s = n.value + s;
+      else if (n.kind === 'element') for (const c of n.children) stack.push(c);
+    }
+    return s;
   }
 
-  function isWhitespaceTextNode(node) {
-    return node.kind === 'text' && /^\s*$/.test(node.value);
-  }
-
-  function childElements(node) {
-    const out = [];
-    for (const c of node.children) if (c.kind === 'element') out.push(c);
-    return out;
-  }
-
-  function attrNodes(node) {
-    const out = [];
-    for (const c of node.children) if (c.kind === 'attr') out.push(c);
-    return out;
-  }
+  const isWhitespaceTextNode = (node) => node.kind === 'text' && /^\s*$/.test(node.value);
+  const childElements = (node) => node.children.filter((c) => c.kind === 'element');
+  const attrNodes = (node) => node.children.filter((c) => c.kind === 'attr');
 
   /** XSLT-like path for error messages, e.g. /ubl:Invoice/cbc:ID[2] */
   function nodePath(node) {
     const parts = [];
-    let n = node;
-    while (n && n.kind !== 'root') {
-      if (n.kind === 'attr') {
-        parts.unshift('@' + n.name);
-      } else if (n.kind === 'element') {
-        let position = 1;
-        let sameName = 0;
-        for (const sib of n.parent.children) {
-          if (sib.kind === 'element' && sib.name === n.name) {
-            sameName++;
-            if (sib === n) position = sameName;
-          }
+    for (let n = node; n && n.kind !== 'root'; n = n.parent) {
+      if (n.kind === 'attr') { parts.unshift('@' + n.name); continue; }
+      if (n.kind !== 'element') continue;
+      let position = 1, sameName = 0;
+      for (const sib of n.parent.children) {
+        if (sib.kind === 'element' && sib.name === n.name) {
+          sameName++;
+          if (sib === n) position = sameName;
         }
-        parts.unshift(sameName > 1 ? `${n.name}[${position}]` : n.name);
       }
-      n = n.parent;
+      parts.unshift(sameName > 1 ? `${n.name}[${position}]` : n.name);
     }
     return '/' + parts.join('/');
   }
 
-  function rootOf(node) {
-    let n = node;
-    while (n.parent) n = n.parent;
-    return n;
-  }
+  const rootOf = (node) => { let n = node; while (n.parent) n = n.parent; return n; };
 
   function documentElementOf(node) {
-    const root = rootOf(node);
-    for (const c of root.children) if (c.kind === 'element') return c;
+    for (const c of rootOf(node).children) if (c.kind === 'element') return c;
     return null;
   }
-
-  // ------------------------------------------------------------------
-  // Parser
-  // ------------------------------------------------------------------
 
   class XmlParser {
     constructor(text, options) {
@@ -119,14 +76,8 @@
       this.pos = 0;
       this.len = text.length;
       this.lineIndex = U.makeLineIndex(text);
-      this.counter = 0; // document order counter
-      this.entities = {
-        amp: '&',
-        lt: '<',
-        gt: '>',
-        quot: '"',
-        apos: "'",
-      };
+      this.counter = 0;
+      this.entities = { amp: '&', lt: '<', gt: '>', quot: '"', apos: "'" };
       this.externalEntities = Object.create(null);
       this.stack = [];
       this.rootNode = null;
@@ -136,24 +87,16 @@
       throw new XmlParseError(msg, this, offset);
     }
 
-    startsWith(s) {
-      return this.text.startsWith(s, this.pos);
-    }
-
-    startsWithIgnoreCase(s) {
-      return this.text.substr(this.pos, s.length).toLowerCase() === s.toLowerCase();
-    }
+    startsWith(s) { return this.text.startsWith(s, this.pos); }
+    startsWithIgnoreCase(s) { return this.text.substr(this.pos, s.length).toLowerCase() === s.toLowerCase(); }
 
     skipWhitespace() {
       let any = false;
-      while (this.pos < this.len && U.isXmlWhitespace(this.text[this.pos])) {
-        this.pos++;
-        any = true;
-      }
+      while (this.pos < this.len && U.isXmlWhitespace(this.text[this.pos])) { this.pos++; any = true; }
       return any;
     }
 
-    // ---- name scanning ----
+    // ---- names ----
 
     readQName(strictNc) {
       const s = this.text;
@@ -187,37 +130,24 @@
     expandEntityRef(name, inAttrValue, depth) {
       depth = depth || 0;
       if (depth > 16) this.fail(`entity reference recursion too deep: '&${name};'`);
-      if (U.hasOwn(this.entities, name)) {
-        return this.expandEntityText(this.entities[name], inAttrValue, depth);
-      }
-      if (U.hasOwn(this.externalEntities, name)) {
-        // External entity content unavailable; ignore (lenient, matches tools
-        // invoked without the external DTD).
-        return '';
-      }
+      if (U.hasOwn(this.entities, name)) return this.expandEntityText(this.entities[name], inAttrValue, depth);
+      if (U.hasOwn(this.externalEntities, name)) return ''; // external content unavailable - ignore
       if (this.opts.allowUnknownEntities) return `&${name};`;
       this.fail(`undefined entity reference '&${name};'`);
     }
 
     expandEntityText(text, inAttrValue, depth) {
-      let out = '';
-      let i = 0;
+      let out = '', i = 0;
       while (i < text.length) {
         const c = text[i];
         if (c === '&') {
           const semi = text.indexOf(';', i + 1);
-          if (semi < 0) {
-            out += c;
-            i++;
-            continue;
-          }
+          if (semi < 0) { out += c; i++; continue; }
           const ent = text.slice(i + 1, semi);
-          if (ent.startsWith('#')) out += this.charRefValue(ent);
-          else out += this.expandEntityRef(ent, inAttrValue, depth + 1);
+          out += ent.startsWith('#') ? this.charRefValue(ent) : this.expandEntityRef(ent, inAttrValue, depth + 1);
           i = semi + 1;
         } else {
-          if (inAttrValue && U.isXmlWhitespace(c)) out += ' ';
-          else out += c;
+          out += inAttrValue && U.isXmlWhitespace(c) ? ' ' : c;
           i++;
         }
       }
@@ -225,48 +155,30 @@
     }
 
     charRefValue(refName) {
-      let cp;
-      if (refName[1] === 'x' || refName[1] === 'X') {
-        const hex = refName.slice(2);
-        if (!/^[0-9a-fA-F]+$/.test(hex) || hex.length === 0) {
-          this.fail(`malformed character reference '&${refName};'`);
-        }
-        cp = parseInt(hex, 16);
-      } else {
-        const dec = refName.slice(1);
-        if (!/^[0-9]+$/.test(dec) || dec.length === 0) {
-          this.fail(`malformed character reference '&${refName};'`);
-        }
-        cp = parseInt(dec, 10);
-      }
-      if (
-        !(
-          cp === 0x9 ||
-          cp === 0xa ||
-          cp === 0xd ||
-          (cp >= 0x20 && cp <= 0xd7ff) ||
-          (cp >= 0xe000 && cp <= 0xfffd) ||
-          (cp >= 0x10000 && cp <= 0x10ffff)
-        )
-      ) {
+      const hex = refName[1] === 'x' || refName[1] === 'X';
+      const digits = hex ? refName.slice(2) : refName.slice(1);
+      const ok = hex ? /^[0-9a-fA-F]+$/.test(digits) : /^[0-9]+$/.test(digits);
+      if (!digits || !ok) this.fail(`malformed character reference '&${refName};'`);
+      const cp = parseInt(digits, hex ? 16 : 10);
+      if (!(cp === 0x9 || cp === 0xa || cp === 0xd || (cp >= 0x20 && cp <= 0xd7ff) ||
+        (cp >= 0xe000 && cp <= 0xfffd) || (cp >= 0x10000 && cp <= 0x10ffff))) {
         this.fail(`character reference '&${refName};' is not a valid XML character`);
       }
       return String.fromCodePoint(cp);
     }
 
-    // Parse `&...;` at this.pos (this.pos is AT the '&'). Returns string.
+    /** Parse `&...;` AT this.pos. */
     parseEntityRef(inAttrValue) {
-      this.pos++; // consume '&'
+      this.pos++;
       const semi = this.text.indexOf(';', this.pos);
       if (semi < 0) this.fail("expected ';' after entity reference");
       const name = this.text.slice(this.pos, semi);
-      if (name.length === 0) this.fail('empty entity reference');
+      if (!name) this.fail('empty entity reference');
       this.pos = semi + 1;
-      if (name.startsWith('#')) return this.charRefValue(name);
-      return this.expandEntityRef(name, inAttrValue, 0);
+      return name.startsWith('#') ? this.charRefValue(name) : this.expandEntityRef(name, inAttrValue, 0);
     }
 
-    // ---- misc prolog content ----
+    // ---- prolog ----
 
     parseComment() {
       const start = this.pos;
@@ -276,29 +188,26 @@
       const content = this.text.slice(this.pos, end);
       if (content.includes('--')) this.fail('illegal "--" inside comment');
       this.pos = end + 3;
-      this.attachNode(this.makeNode('comment', '', content, start));
+      this.attach(this.mk('comment', '', content, start));
     }
 
     parsePI() {
       const start = this.pos;
       this.pos += 2;
       const target = this.readQName(true);
-      if (target === 'xml') {
-        if (start !== 0) this.fail("processing instruction target 'xml' is reserved");
-        // XML declaration (text decl) - only valid at document start
-      } else if (target.toLowerCase() === 'xml') {
-        this.fail("processing instruction target matching 'xml' (any case) is reserved");
+      if (target === 'xml' ? start !== 0 : target.toLowerCase() === 'xml') {
+        this.fail("processing instruction target matching 'xml' is reserved");
       }
-      const endIdx = this.text.indexOf('?>', this.pos);
-      if (endIdx < 0) this.fail('unterminated processing instruction', start);
-      const data = this.text.slice(this.pos, endIdx).replace(/[\r\n\t]/g, ' ');
-      this.pos = endIdx + 2;
-      this.attachNode(this.makeNode('pi', target, data, start));
+      const end = this.text.indexOf('?>', this.pos);
+      if (end < 0) this.fail('unterminated processing instruction', start);
+      const data = this.text.slice(this.pos, end).replace(/[\r\n\t]/g, ' ');
+      this.pos = end + 2;
+      this.attach(this.mk('pi', target, data, start));
     }
 
     parseDoctype() {
       const start = this.pos;
-      this.pos += 9; // <!DOCTYPE
+      this.pos += 9;
       this.skipWhitespace();
       const rootName = this.readQName(true);
       this.skipWhitespace();
@@ -310,9 +219,7 @@
         this.parseInternalSubset();
         this.skipWhitespace();
       }
-      if (this.text[this.pos] !== '>') {
-        this.fail("expected '>' at end of DOCTYPE declaration", start);
-      }
+      if (this.text[this.pos] !== '>') this.fail("expected '>' at end of DOCTYPE declaration", start);
       this.pos++;
       this.doctypeRootName = rootName;
     }
@@ -334,32 +241,26 @@
     skipQuotedLiteral() {
       const q = this.text[this.pos];
       if (q !== '"' && q !== "'") this.fail('expected quoted literal');
-      this.pos++;
-      const end = this.text.indexOf(q, this.pos);
+      const end = this.text.indexOf(q, this.pos + 1);
       if (end < 0) this.fail('unterminated literal');
       this.pos = end + 1;
     }
 
-    /** Scans the internal subset: entity declarations parsed, rest skipped. */
+    /** Internal subset: ENTITY declarations parsed, everything else skipped. */
     parseInternalSubset() {
-      this.pos++; // consume '['
+      this.pos++;
       for (;;) {
         this.skipWhitespace();
         if (this.pos >= this.len) this.fail('unterminated DOCTYPE internal subset');
         const c = this.text[this.pos];
-        if (c === ']') {
-          this.pos++;
-          return;
-        }
+        if (c === ']') { this.pos++; return; }
         if (c === '<') {
           if (this.startsWith('<!--')) this.parseComment();
           else if (this.startsWith('<?')) this.parsePI();
           else if (this.startsWithIgnoreCase('<!ENTITY')) this.parseEntityDecl();
           else this.skipDeclaration();
         } else if (c === '%') {
-          // parameter entity reference in subset - skip it
-          this.pos++;
-          const semi = this.text.indexOf(';', this.pos);
+          const semi = this.text.indexOf(';', this.pos + 1);
           if (semi < 0) this.fail("expected ';' after parameter entity reference");
           this.pos = semi + 1;
         } else {
@@ -369,22 +270,17 @@
     }
 
     parseEntityDecl() {
-      this.pos += 8; // <!ENTITY
+      this.pos += 8;
       this.skipWhitespace();
-      if (this.text[this.pos] === '%') {
-        // parameter entity - skip
+      if (this.text[this.pos] === '%') { // parameter entity - skip
         this.pos++;
         this.skipWhitespace();
         this.readQName(true);
         this.skipWhitespace();
-        if (this.startsWithIgnoreCase('SYSTEM') || this.startsWithIgnoreCase('PUBLIC')) {
-          this.skipExternalId();
-        } else {
-          this.skipQuotedLiteral();
-        }
+        if (this.startsWithIgnoreCase('SYSTEM') || this.startsWithIgnoreCase('PUBLIC')) this.skipExternalId();
+        else this.skipQuotedLiteral();
         this.skipWhitespace();
-        this.expectGT();
-        return;
+        return this.expectGT();
       }
       const name = this.readQName(true);
       this.skipWhitespace();
@@ -398,10 +294,8 @@
         }
         this.skipWhitespace();
         this.expectGT();
-        this.declareEntity(name, null, true);
-        return;
+        return this.declareEntity(name, null, true);
       }
-      // literal entity value
       const q = this.text[this.pos];
       if (q !== '"' && q !== "'") this.fail('expected entity value literal');
       this.pos++;
@@ -409,23 +303,15 @@
       if (end < 0) this.fail('unterminated entity value');
       const raw = this.text.slice(this.pos, end);
       this.pos = end + 1;
-      // Keep internal references symbolic (resolved at expansion time so that
-      // forward references work); expand char refs eagerly.
-      let value = '';
-      let i = 0;
+      // keep internal references symbolic (forward references); expand char refs
+      let value = '', i = 0;
       while (i < raw.length) {
         if (raw[i] === '&') {
           const semi = raw.indexOf(';', i);
           if (semi > i) {
             const ref = raw.slice(i + 1, semi);
             if (ref.startsWith('#')) {
-              try {
-                value += this.charRefValue(ref);
-                i = semi + 1;
-                continue;
-              } catch (e) {
-                // fall through
-              }
+              try { value += this.charRefValue(ref); i = semi + 1; continue; } catch (e) { /* keep literal */ }
             } else {
               value += `&${ref};`;
               i = semi + 1;
@@ -441,20 +327,18 @@
       this.declareEntity(name, value, false);
     }
 
-    /** Skips a <!NAME ...> declaration respecting quoted strings and [ ]. */
+    /** Skip a <!NAME ...> declaration respecting quotes and [ ]. */
     skipDeclaration() {
       const start = this.pos;
-      this.pos++; // '<'
+      this.pos++;
       while (this.pos < this.len) {
         const c = this.text[this.pos];
         if (c === '"' || c === "'") {
           const end = this.text.indexOf(c, this.pos + 1);
           if (end < 0) this.fail('unterminated literal', start);
           this.pos = end + 1;
-        } else if (c === '>') {
-          this.pos++;
-          return;
-        } else if (c === '[') {
+        } else if (c === '>') { this.pos++; return; }
+        else if (c === '[') {
           let depth = 1;
           this.pos++;
           while (this.pos < this.len && depth > 0) {
@@ -469,9 +353,7 @@
             else if (c2 === ']') depth--;
             this.pos++;
           }
-        } else {
-          this.pos++;
-        }
+        } else this.pos++;
       }
       this.fail('unterminated declaration', start);
     }
@@ -483,28 +365,20 @@
 
     // ---- node construction ----
 
-    makeNode(kind, name, value, offset) {
+    mk(kind, name, value, offset) {
       const node = {
-        kind,
-        name,
-        prefix: null,
-        local: name || null,
-        ns: null,
-        value,
+        kind, name, prefix: null, local: name || null, ns: null, value,
         children: kind === 'root' || kind === 'element' ? [] : null,
-        parent: null,
-        owner: null,
-        nsScope: null,
-        offset,
+        parent: null, owner: null, nsScope: null, offset,
+        index: this.counter++,
       };
-      node.index = this.counter++;
       const li = this.lineIndex.lookup(offset);
       node.line = li.line;
       node.column = li.column;
       return node;
     }
 
-    attachNode(node) {
+    attach(node) {
       const parent = this.stack.length ? this.stack[this.stack.length - 1] : this.rootNode;
       node.parent = parent;
       if (parent && parent.children) parent.children.push(node);
@@ -514,14 +388,10 @@
     // ---- document ----
 
     parse() {
-      // Root node created up-front so prolog comments/PIs can attach.
-      this.rootNode = this.makeNode('root', '', null, 0);
+      this.rootNode = this.mk('root', '', null, 0);
       const root = this.rootNode;
 
-      // XML declaration (only at the very start)
-      if (this.startsWith('<?xml')) this.parsePI();
-
-      // Prolog misc
+      if (this.startsWith('<?xml')) this.parsePI(); // XML declaration
       for (;;) {
         this.skipWhitespace();
         if (this.startsWith('<!--')) this.parseComment();
@@ -530,26 +400,20 @@
         else break;
       }
 
-      // Document element
       this.skipWhitespace();
       if (!this.startsWith('<') || this.startsWith('</') || this.startsWith('<!--') || this.startsWith('<?')) {
         this.fail('expected document element');
       }
       const docElem = this.parseElement();
 
-      // Trailing misc
       for (;;) {
         this.skipWhitespace();
         if (this.pos >= this.len) break;
         if (this.startsWith('<!--')) this.parseComment();
         else if (this.startsWith('<?')) this.parsePI();
-        else {
-          this.fail(`content after document element: '${this.text.substr(this.pos, 12)}'`);
-        }
+        else this.fail(`content after document element: '${this.text.substr(this.pos, 12)}'`);
       }
-      if (this.stack.length > 0) {
-        this.fail(`unclosed element <${this.stack[this.stack.length - 1]}>`);
-      }
+      if (this.stack.length > 0) this.fail(`unclosed element <${this.stack[this.stack.length - 1]}>`);
       return { root, documentElement: docElem };
     }
 
@@ -564,43 +428,28 @@
 
     parseElement() {
       const start = this.pos;
-      this.pos++; // '<'
+      this.pos++;
       const name = this.readQName(false);
       const { prefix, local } = U.splitQName(name);
 
-      // Namespace scope
-      let scope;
-      if (this.stack.length && this.stack[this.stack.length - 1].kind === 'element') {
-        scope = this.newScope(this.stack[this.stack.length - 1].nsScope);
-      } else {
-        scope = this.newScope(null);
-      }
+      const parentEl = this.stack.length ? this.stack[this.stack.length - 1] : null;
+      const scope = this.newScope(parentEl && parentEl.kind === 'element' ? parentEl.nsScope : null);
 
       const pendingAttrs = [];
       const nsDecls = [];
 
-      // Attributes
       for (;;) {
         const hadWs = this.skipWhitespace();
         if (this.startsWith('/>') || this.text[this.pos] === '>') break;
-        if (!hadWs) {
-          this.fail(
-            `expected whitespace before attribute '${this.text.substr(this.pos, 10)}'`,
-            start
-          );
-        }
+        if (!hadWs) this.fail(`expected whitespace before attribute '${this.text.substr(this.pos, 10)}'`, start);
         const attrStart = this.pos;
         const attrName = this.readQName(false);
         this.skipWhitespace();
-        if (this.text[this.pos] !== '=') {
-          this.fail(`expected '=' after attribute name '${attrName}'`, attrStart);
-        }
+        if (this.text[this.pos] !== '=') this.fail(`expected '=' after attribute name '${attrName}'`, attrStart);
         this.pos++;
         this.skipWhitespace();
         const q = this.text[this.pos];
-        if (q !== '"' && q !== "'") {
-          this.fail(`expected quoted value for attribute '${attrName}'`, attrStart);
-        }
+        if (q !== '"' && q !== "'") this.fail(`expected quoted value for attribute '${attrName}'`, attrStart);
         this.pos++;
         const endQ = this.text.indexOf(q, this.pos);
         if (endQ < 0) this.fail(`unterminated attribute value for '${attrName}'`, attrStart);
@@ -620,13 +469,7 @@
           nsDecls.push({ name: attrName, value: rawValue });
           continue;
         }
-        pendingAttrs.push({
-          name: attrName,
-          prefix: aSplit.prefix,
-          local: aSplit.local,
-          rawValue,
-          offset: attrStart,
-        });
+        pendingAttrs.push({ name: attrName, prefix: aSplit.prefix, local: aSplit.local, rawValue, offset: attrStart });
       }
 
       const selfClosing = this.startsWith('/>');
@@ -636,49 +479,34 @@
         this.pos++;
       }
 
-      // Resolve element namespace
+      // resolve element namespace
       let ns;
-      if (prefix === null) {
-        const def = U.hasOwn(scope, '') ? scope[''] : undefined;
-        ns = def || null;
-      } else if (U.hasOwn(scope, prefix)) {
-        ns = scope[prefix] || null;
-      } else if (this.opts.ignoreUndeclaredPrefix) {
-        ns = 'urn:undeclared:' + prefix;
-      } else {
-        this.fail(`undeclared namespace prefix '${prefix}' for element <${name}>`, start);
-      }
+      if (prefix === null) ns = (U.hasOwn(scope, '') ? scope[''] : undefined) || null;
+      else if (U.hasOwn(scope, prefix)) ns = scope[prefix] || null;
+      else if (this.opts.ignoreUndeclaredPrefix) ns = 'urn:undeclared:' + prefix;
+      else this.fail(`undeclared namespace prefix '${prefix}' for element <${name}>`, start);
 
-      const elem = this.makeNode('element', name, null, start);
+      const elem = this.mk('element', name, null, start);
       elem.prefix = prefix;
       elem.local = local;
       elem.ns = ns;
       elem.nsScope = scope;
       elem.nsDecls = nsDecls;
-      this.attachNode(elem);
+      this.attach(elem);
 
-      // Resolve attribute namespaces + duplicate detection (expanded name)
+      // resolve attribute namespaces + duplicate detection (expanded name)
       const seen = Object.create(null);
       for (const a of pendingAttrs) {
         let attrNs;
         if (a.prefix) {
           if (U.hasOwn(scope, a.prefix)) attrNs = scope[a.prefix] || null;
           else if (this.opts.ignoreUndeclaredPrefix) attrNs = 'urn:undeclared:' + a.prefix;
-          else {
-            this.fail(
-              `undeclared namespace prefix '${a.prefix}' for attribute '${a.name}'`,
-              a.offset
-            );
-          }
-        } else {
-          attrNs = null; // attributes without prefix have NO namespace
-        }
+          else this.fail(`undeclared namespace prefix '${a.prefix}' for attribute '${a.name}'`, a.offset);
+        } else attrNs = null; // attributes without prefix have NO namespace
         const expanded = (attrNs || '') + '#' + a.local;
-        if (U.hasOwn(seen, expanded)) {
-          this.fail(`duplicate attribute '${a.name}' (same expanded name)`, a.offset);
-        }
+        if (U.hasOwn(seen, expanded)) this.fail(`duplicate attribute '${a.name}' (same expanded name)`, a.offset);
         seen[expanded] = true;
-        const attrNode = this.makeNode('attr', a.name, this.expandAttrValue(a.rawValue), a.offset);
+        const attrNode = this.mk('attr', a.name, this.expandAttrValue(a.rawValue), a.offset);
         attrNode.prefix = a.prefix;
         attrNode.local = a.local;
         attrNode.ns = attrNs;
@@ -688,7 +516,6 @@
       }
 
       if (selfClosing) return elem;
-
       this.stack.push(elem);
       try {
         this.parseContent(elem, name);
@@ -699,36 +526,32 @@
     }
 
     expandAttrValue(raw) {
-      let out = '';
-      let i = 0;
+      let out = '', i = 0;
       while (i < raw.length) {
         const c = raw[i];
         if (c === '&') {
           const semi = raw.indexOf(';', i);
           if (semi < 0) this.fail("expected ';' in entity reference in attribute value");
           const ref = raw.slice(i + 1, semi);
-          if (ref.startsWith('#')) out += this.charRefValue(ref);
-          else out += this.expandEntityRef(ref, true, 0);
+          out += ref.startsWith('#') ? this.charRefValue(ref) : this.expandEntityRef(ref, true, 0);
           i = semi + 1;
-        } else if (c === '<') {
-          this.fail("'<' not allowed in attribute value");
-        } else if (U.isXmlWhitespace(c)) {
-          out += ' ';
-          i++;
-        } else {
-          out += c;
-          i++;
-        }
+        } else if (c === '<') this.fail("'<' not allowed in attribute value");
+        else { out += U.isXmlWhitespace(c) ? ' ' : c; i++; }
       }
       return out;
     }
 
     parseContent(elem, elemName) {
-      let lastTextNode = null;
-      for (;;) {
-        if (this.pos >= this.len) {
-          this.fail(`unexpected end of input inside <${elemName}>`);
+      let lastText = null;
+      const pushText = (value, start) => {
+        if (lastText) lastText.value += value;
+        else {
+          lastText = this.mk('text', '', value, start);
+          elem.children.push(lastText);
         }
+      };
+      for (;;) {
+        if (this.pos >= this.len) this.fail(`unexpected end of input inside <${elemName}>`);
         const c = this.text[this.pos];
         if (c === '<') {
           if (this.startsWith('</')) {
@@ -742,48 +565,28 @@
             }
             return;
           }
-          if (this.startsWith('<!--')) {
-            this.parseComment();
-            lastTextNode = null;
-          } else if (this.startsWith('<![CDATA[')) {
+          if (this.startsWith('<!--')) { this.parseComment(); lastText = null; continue; }
+          if (this.startsWith('<?')) { this.parsePI(); lastText = null; continue; }
+          if (this.startsWith('<![CDATA[')) {
             const start = this.pos;
             this.pos += 9;
             const end = this.text.indexOf(']]>', this.pos);
             if (end < 0) this.fail('unterminated CDATA section', start);
-            const value = this.text.slice(this.pos, end);
-            if (lastTextNode) lastTextNode.value += value;
-            else {
-              lastTextNode = this.makeNode('text', '', value, start);
-              elem.children.push(lastTextNode);
-            }
+            pushText(this.text.slice(this.pos, end), start);
             this.pos = end + 3;
-          } else if (this.startsWith('<?')) {
-            this.parsePI();
-            lastTextNode = null;
-          } else {
-            this.parseElement();
-            lastTextNode = null;
+            continue;
           }
+          this.parseElement();
+          lastText = null;
         } else if (c === '&') {
           const start = this.pos;
-          const v = this.parseEntityRef(false);
-          if (lastTextNode) lastTextNode.value += v;
-          else {
-            lastTextNode = this.makeNode('text', '', v, start);
-            elem.children.push(lastTextNode);
-          }
+          pushText(this.parseEntityRef(false), start);
         } else {
           const start = this.pos;
           const run = this.readTextRun();
-          if (run.length === 0) {
-            this.fail(`unexpected character '${c}' in content of <${elemName}>`);
-          }
+          if (!run.length) this.fail(`unexpected character '${c}' in content of <${elemName}>`);
           if (run.includes(']]>')) this.fail("']]>' not allowed in element content");
-          if (lastTextNode) lastTextNode.value += run;
-          else {
-            lastTextNode = this.makeNode('text', '', run, start);
-            elem.children.push(lastTextNode);
-          }
+          pushText(run, start);
         }
       }
     }
@@ -798,23 +601,14 @@
       return this.text.slice(start, this.pos);
     }
 
-    // ------------------------------------------------------------------
-    // Public API
-    // ------------------------------------------------------------------
+    // ---- public entry points ----
 
-    /**
-     * Parse an XML document.
-     * @param {string|Uint8Array|ArrayBuffer} input
-     * @param {object} [options] {allowUnknownEntities, ignoreUndeclaredPrefix}
-     * @returns {{root, documentElement, text, lineIndex}}
-     */
+    /** Parse an XML document. input: string | Uint8Array | ArrayBuffer. */
     static parse(input, options) {
-      const text = U.decodeInput(input);
-      // Normalize line endings per XML spec (\r\n and \r -> \n)
-      const normalized = text.replace(/\r\n?/g, '\n');
-      const parser = new XmlParser(normalized, options);
+      const text = U.decodeInput(input).replace(/\r\n?/g, '\n'); // normalize line endings
+      const parser = new XmlParser(text, options);
       const result = parser.parse();
-      result.text = normalized;
+      result.text = text;
       result.lineIndex = parser.lineIndex;
       return result;
     }
@@ -826,11 +620,7 @@
         return { ok: true, doc, errors: [] };
       } catch (e) {
         if (e instanceof XmlParseError) {
-          return {
-            ok: false,
-            doc: null,
-            errors: [{ message: e.message, line: e.line, column: e.column, offset: e.offset }],
-          };
+          return { ok: false, doc: null, errors: [{ message: e.message, line: e.line, column: e.column, offset: e.offset }] };
         }
         throw e;
       }
@@ -843,60 +633,27 @@
 
   function serialize(node) {
     let s = '';
-    writeNode(node);
-    return s;
-
-    function writeNode(n) {
-      switch (n.kind) {
-        case 'root':
-          for (const c of n.children) writeNode(c);
-          break;
-        case 'element': {
-          s += `<${n.name}`;
-          if (n.nsDecls) {
-            for (const d of n.nsDecls) {
-              s += ` ${d.name}="${escAttr(d.value)}"`;
-            }
-          }
-          for (const c of n.children) {
-            if (c.kind === 'attr') s += ` ${c.name}="${escAttr(c.value)}"`;
-          }
-          const hasContent = n.children.some(
-            (c) => c.kind === 'element' || c.kind === 'text'
-          );
-          if (hasContent) {
-            s += '>';
-            for (const c of n.children) {
-              if (c.kind === 'attr') continue;
-              writeNode(c);
-            }
-            s += `</${n.name}>`;
-          } else {
-            s += '/>';
-          }
-          break;
-        }
-        case 'text':
-          s += escText(n.value);
-          break;
-        case 'comment':
-          s += `<!--${n.value}-->`;
-          break;
-        case 'pi':
-          s += `<?${n.name}${n.value ? ' ' + n.value : ''}?>`;
-          break;
-        case 'attr':
-          break;
+    const escText = (t) => t.replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;');
+    const walk = (n) => {
+      if (n.kind === 'root') { for (const c of n.children) walk(c); return; }
+      if (n.kind === 'element') {
+        s += `<${n.name}`;
+        for (const d of n.nsDecls || []) s += ` ${d.name}="${escAttr(d.value)}"`;
+        for (const c of n.children) if (c.kind === 'attr') s += ` ${c.name}="${escAttr(c.value)}"`;
+        const hasContent = n.children.some((c) => c.kind === 'element' || c.kind === 'text');
+        if (!hasContent) { s += '/>'; return; }
+        s += '>';
+        for (const c of n.children) if (c.kind !== 'attr') walk(c);
+        s += `</${n.name}>`;
+        return;
       }
-    }
-  }
-
-  function escText(s) {
-    return s.replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;');
-  }
-
-  function escAttr(s) {
-    return escText(s).replace(/"/g, '&quot;');
+      if (n.kind === 'text') { s += escText(n.value); return; }
+      if (n.kind === 'comment') { s += `<!--${n.value}-->`; return; }
+      if (n.kind === 'pi') s += `<?${n.name}${n.value ? ' ' + n.value : ''}?>`;
+    };
+    const escAttr = (t) => escText(t).replace(/"/g, '&quot;');
+    walk(node);
+    return s;
   }
 
   NS.Xml = {

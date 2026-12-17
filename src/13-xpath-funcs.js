@@ -1,8 +1,8 @@
 // ==================== XPath function library ====================
-// Full XPath 1.0 core function library plus the XPath 2.0 / EXSLT functions
-// commonly referenced by real-world Schematron files (EN 16931, XRechnung,
-// ZUGFeRD): matches, tokenize, replace, string-join, ends-with, exists,
-// empty, min/max/avg, abs, upper/lower-case, distinct-values, xs:* casts.
+// Full XPath 1.0 core plus the XPath 2.0 / EXSLT functions commonly used by
+// real-world Schematron files (EN 16931, XRechnung, ZUGFeRD): matches,
+// tokenize, replace, string-join, ends-with, exists, empty, min/max/avg,
+// abs, upper/lower-case, distinct-values, xs:* casts.
 
 (function (NS) {
   'use strict';
@@ -10,8 +10,8 @@
   const U = NS.Util;
   const E = NS.XPathEval;
   const Xml = NS.Xml;
-  // NOTE: NS.DateTime / NS.XsdRegex are resolved lazily inside the function
-  // bodies because their defining modules load after this file.
+  // NS.DateTime / NS.XsdRegex are resolved lazily inside the function bodies
+  // because their defining modules load after this file.
 
   const registry = new Map();
 
@@ -23,79 +23,31 @@
     }
   }
 
-  function register(names, arityMin, arityMax, impl) {
-    const f = { arityMin, arityMax, impl };
+  const reg = (names, min, max, impl) => {
+    const f = { arityMin: min, arityMax: max, impl };
     for (const n of names) registry.set(n, f);
-  }
-
-  function nodes(v) {
-    if (Array.isArray(v)) {
-      for (const x of v) {
-        if (!(x && typeof x === 'object' && x.kind)) {
-          throw new XPathFunctionError('expected a node-set');
-        }
-      }
-      return v;
-    }
-    if (v && typeof v === 'object' && v.kind) return [v];
-    throw new XPathFunctionError('expected a node-set');
-  }
-
-  function str(v) {
-    return E.toString(v);
-  }
-
-  function num(v) {
-    return E.toNumber(v);
-  }
-
-  function bool(v) {
-    return E.toBoolean(v);
-  }
-
-  function seqOf(v) {
-    if (Array.isArray(v)) return v;
-    return [v];
-  }
-
-  function stringValuesOf(seq) {
-    const out = [];
-    for (const item of seqOf(seq)) {
-      out.push(typeof item === 'object' && item && item.kind ? Xml.nodeStringValue(item) : E.toString(item));
-    }
-    return out;
-  }
+  };
+  const str = E.toString;
+  const num = E.toNumber;
+  const bool = E.toBoolean;
+  const seqOf = (v) => (Array.isArray(v) ? v : [v]);
+  const stringValuesOf = (seq) =>
+    seqOf(seq).map((item) => (item && typeof item === 'object' && item.kind ? Xml.nodeStringValue(item) : E.toString(item)));
+  const roundHalfUp = (n) => (Number.isNaN(n) || n === Infinity || n === -Infinity ? n : Math.floor(n + 0.5));
 
   // ------------------------------------------------------------------
-  // Node set functions
+  // node set functions
   // ------------------------------------------------------------------
 
-  register(['last'], 0, 0, (args, ctx) => ctx.size);
-
-  register(['position'], 0, 0, (args, ctx) => ctx.pos);
-
-  register(['count'], 1, 1, (args) => {
-    const v = args[0];
-    if (Array.isArray(v)) return v.length;
-    return 1;
-  });
-
-  register(['id'], 1, 1, (args, ctx) => {
-    const ids = stringValuesOf(args[0]);
-    const doc = ctx.rootNode();
-    const out = [];
-    // find candidate ID attributes: unqualified attribute named "id" (or
-    // xml:id); real ID-typing requires a schema which we do not have here.
-    const index = getIdIndex(doc);
-    for (const wanted of ids) {
-      const el = index.get(wanted);
-      if (el) out.push(el);
-    }
-    return E.sortNodesUnique(out);
+  reg(['last'], 0, 0, (a, c) => c.size);
+  reg(['position'], 0, 0, (a, c) => c.pos);
+  reg(['count'], 1, 1, (a) => (Array.isArray(a[0]) ? a[0].length : 1));
+  reg(['id'], 1, 1, (a, c) => {
+    const index = getIdIndex(c.rootNode());
+    return E.sortNodesUnique(stringValuesOf(a[0]).map((id) => index.get(id)).filter(Boolean));
   });
 
   const idIndexCache = new WeakMap();
-
   function getIdIndex(doc) {
     let index = idIndexCache.get(doc);
     if (!index) {
@@ -105,91 +57,68 @@
         const n = stack.pop();
         if (n.kind === 'element') {
           for (const c of n.children) {
-            if (c.kind === 'attr' && c.ns === null && (c.local === 'id' || c.name === 'xml:id')) {
-              if (!index.has(c.value)) index.set(c.value, n);
+            if (c.kind === 'attr' && c.ns === null && (c.local === 'id' || c.name === 'xml:id') && !index.has(c.value)) {
+              index.set(c.value, n);
             }
           }
         }
-        if (n.children) {
-          for (const c of n.children) if (c.kind === 'element') stack.push(c);
-        }
+        if (n.children) for (const c of n.children) if (c.kind === 'element') stack.push(c);
       }
       idIndexCache.set(doc, index);
     }
     return index;
   }
 
-  register(['local-name'], 0, 1, (args, ctx) => {
-    const node = pickSingleNode(args, ctx, 'local-name');
-    if (!node) return '';
-    return node.local || '';
-  });
-
-  register(['namespace-uri'], 0, 1, (args, ctx) => {
-    const node = pickSingleNode(args, ctx, 'namespace-uri');
-    if (!node) return '';
-    if (node.kind !== 'element' && node.kind !== 'attr') return '';
-    return node.ns || '';
-  });
-
-  register(['name'], 0, 1, (args, ctx) => {
-    const node = pickSingleNode(args, ctx, 'name');
-    if (!node) return '';
-    return node.name || '';
-  });
-
-  function pickSingleNode(args, ctx, fnName) {
+  function pickNode(args, ctx) {
     if (args.length === 0) return ctx.node.kind === 'root' ? null : ctx.node;
-    const list = nodes(args[0]);
-    if (list.length === 0) return null;
-    return E.sortNodesUnique(list)[0];
+    const list = E.sortNodesUnique(nodes(args[0]));
+    return list.length ? list[0] : null;
   }
-
-  register(['generate-id'], 0, 1, (args, ctx) => {
-    const node = pickSingleNode(args, ctx, 'generate-id');
+  const nodes = (v) => {
+    const list = Array.isArray(v) ? v : [v];
+    for (const x of list) {
+      if (!(x && typeof x === 'object' && x.kind)) throw new XPathFunctionError('expected a node-set');
+    }
+    return list;
+  };
+  const pickName = (fnName) => (args, ctx) => {
+    const node = pickNode(args, ctx);
     if (!node) return '';
-    return 'n' + node.index;
-  });
+    return fnName === 'local' ? node.local || '' : fnName === 'uri' ? (node.kind === 'element' || node.kind === 'attr' ? node.ns || '' : '') : node.name || '';
+  };
+
+  reg(['local-name'], 0, 1, pickName('local'));
+  reg(['namespace-uri'], 0, 1, pickName('uri'));
+  reg(['name'], 0, 1, pickName('name'));
+  reg(['generate-id'], 0, 1, (a, c) => { const n = pickNode(a, c); return n ? 'n' + n.index : ''; });
 
   // ------------------------------------------------------------------
-  // String functions
+  // string functions
   // ------------------------------------------------------------------
 
-  register(['string'], 0, 1, (args, ctx) => {
-    if (args.length === 0) return Xml.nodeStringValue(ctx.node);
-    return str(args[0]);
+  reg(['string'], 0, 1, (a, c) => (a.length === 0 ? Xml.nodeStringValue(c.node) : str(a[0])));
+  reg(['concat'], 2, Infinity, (a) => a.map(str).join(''));
+  reg(['starts-with'], 2, 2, (a) => str(a[0]).startsWith(str(a[1])));
+  reg(['ends-with'], 2, 2, (a) => str(a[0]).endsWith(str(a[1]))); // XPath 2.0
+  reg(['contains'], 2, 2, (a) => str(a[0]).includes(str(a[1])));
+  reg(['substring-before'], 2, 2, (a) => {
+    const m = str(a[1]);
+    if (!m) return '';
+    const i = str(a[0]).indexOf(m);
+    return i < 0 ? '' : str(a[0]).slice(0, i);
   });
-
-  register(['concat'], 2, Infinity, (args) => args.map(str).join(''));
-
-  register(['starts-with'], 2, 2, (args) => str(args[0]).startsWith(str(args[1])));
-
-  register(['ends-with'], 2, 2, (args) => str(args[0]).endsWith(str(args[1]))); // XPath 2.0
-
-  register(['contains'], 2, 2, (args) => str(args[0]).includes(str(args[1])));
-
-  register(['substring-before'], 2, 2, (args) => {
-    const s = str(args[0]);
-    const m = str(args[1]);
-    if (m === '') return '';
-    const i = s.indexOf(m);
-    return i < 0 ? '' : s.slice(0, i);
-  });
-
-  register(['substring-after'], 2, 2, (args) => {
-    const s = str(args[0]);
-    const m = str(args[1]);
-    if (m === '') return s;
+  reg(['substring-after'], 2, 2, (a) => {
+    const s = str(a[0]), m = str(a[1]);
+    if (!m) return s;
     const i = s.indexOf(m);
     return i < 0 ? '' : s.slice(i + m.length);
   });
-
-  register(['substring'], 2, 3, (args) => {
-    // XPath 1.0 spec: characters at positions p (1-based) where
+  reg(['substring'], 2, 3, (a) => {
+    // XPath 1.0: characters at positions p (1-based) where
     // p >= round(start) and p < round(start) + round(length)
-    const s = str(args[0]);
-    const start = roundHalfUp(num(args[1]));
-    const length = args.length === 3 ? roundHalfUp(num(args[2])) : Infinity;
+    const s = str(a[0]);
+    const start = roundHalfUp(num(a[1]));
+    const length = a.length === 3 ? roundHalfUp(num(a[2])) : Infinity;
     if (Number.isNaN(start) || Number.isNaN(length)) return '';
     let out = '';
     for (let p = 1; p <= s.length; p++) {
@@ -197,193 +126,94 @@
     }
     return out;
   });
-
-  function roundHalfUp(n) {
-    if (Number.isNaN(n)) return NaN;
-    if (n === Infinity || n === -Infinity) return n;
-    return Math.floor(n + 0.5);
-  }
-
-  register(['string-length'], 0, 1, (args, ctx) => {
-    if (args.length === 0) {
-      if (ctx.node.kind === 'root') throw new XPathFunctionError('string-length() without arguments requires a context item');
-      return Xml.nodeStringValue(ctx.node).length;
-    }
-    return str(args[0]).length;
+  reg(['string-length'], 0, 1, (a, c) => (a.length === 0 ? Xml.nodeStringValue(c.node) : str(a[0])).length);
+  reg(['normalize-space'], 0, 1, (a, c) =>
+    (a.length === 0 ? Xml.nodeStringValue(c.node) : str(a[0])).replace(/^[ \t\r\n]+|[ \t\r\n]+$/g, '').replace(/[ \t\r\n]+/g, ' '));
+  reg(['normalize-unicode'], 1, 2, (a) => {
+    const s = str(a[0]);
+    const form = a.length === 2 ? str(a[1]) : 'NFC';
+    return s.normalize ? s.normalize(form === '' ? 'NFC' : form) : s;
   });
-
-  register(['normalize-space'], 0, 1, (args, ctx) => {
-    const s = args.length === 0
-      ? (ctx.node.kind === 'root' ? '' : Xml.nodeStringValue(ctx.node))
-      : str(args[0]);
-    return s.replace(/^[ \t\r\n]+|[ \t\r\n]+$/g, '').replace(/[ \t\r\n]+/g, ' ');
-  });
-
-  register(['normalize-unicode'], 1, 2, (args) => {
-    // JS engines expose String.prototype.normalize (ES6+) - available in V8.
-    const s = str(args[0]);
-    const form = args.length === 2 ? str(args[1]) : 'NFC';
-    if (s.normalize) return s.normalize(form === '' ? 'NFC' : form);
-    return s;
-  });
-
-  register(['translate'], 3, 3, (args) => {
-    const s = str(args[0]);
-    const from = str(args[1]);
-    const to = str(args[2]);
+  reg(['translate'], 3, 3, (a) => {
+    const from = str(a[1]), to = str(a[2]);
     const map = new Map();
-    for (let i = 0; i < from.length; i++) {
-      if (!map.has(from[i])) map.set(from[i], i < to.length ? to[i] : '');
-    }
+    for (let i = 0; i < from.length; i++) if (!map.has(from[i])) map.set(from[i], i < to.length ? to[i] : '');
     let out = '';
-    for (const ch of s) {
-      out += map.has(ch) ? map.get(ch) : ch;
-    }
+    for (const ch of str(a[0])) out += map.has(ch) ? map.get(ch) : ch;
     return out;
   });
+  reg(['upper-case'], 1, 1, (a) => str(a[0]).toUpperCase());
+  reg(['lower-case'], 1, 1, (a) => str(a[0]).toLowerCase());
 
-  register(['upper-case'], 1, 1, (args) => str(args[0]).toUpperCase());
-
-  register(['lower-case'], 1, 1, (args) => str(args[0]).toLowerCase());
-
-  register(['matches'], 2, 3, (args) => {
-    const s = str(args[0]);
-    const re = NS.XsdRegex.compile(str(args[1]), { anchored: false, flags: args.length === 3 ? str(args[2]) : '' });
-    return re.test(s);
+  reg(['matches'], 2, 3, (a) =>
+    NS.XsdRegex.compile(str(a[1]), { anchored: false, flags: a.length === 3 ? str(a[2]) : '' }).test(str(a[0])));
+  reg(['tokenize'], 2, 3, (a) => {
+    const s = str(a[0]);
+    if (!s) return [];
+    return s.split(NS.XsdRegex.compile(str(a[1]), { anchored: false, flags: a.length === 3 ? str(a[2]) : '' }));
   });
-
-  register(['tokenize'], 2, 3, (args) => {
-    const s = str(args[0]);
-    const pattern = str(args[1]);
-    const flags = args.length === 3 ? str(args[2]) : '';
-    if (s === '') return [];
-    const re = NS.XsdRegex.compile(pattern, { anchored: false, flags });
-    const parts = s.split(re);
-    // XPath: separator must not match empty string
-    return parts;
-  });
-
-  register(['replace'], 3, 4, (args) => {
-    const s = str(args[0]);
-    const pattern = str(args[1]);
-    const replacement = str(args[2]);
-    const flags = args.length === 4 ? str(args[3]) : '';
-    const re = NS.XsdRegex.compile(pattern, { anchored: false, flags, global: true });
-    return s.replace(re, translateReplacement(replacement));
-  });
-
-  function translateReplacement(xsltRepl) {
-    // XSLT/XPath replacement syntax ($1..$9 group refs) is directly
-    // compatible with JS replacement strings for the common cases.
-    return xsltRepl;
-  }
-
-  register(['string-join'], 2, 2, (args) => {
-    const parts = stringValuesOf(args[0]);
-    const sep = str(args[1]);
-    return parts.join(sep);
-  });
-
-  register(['codepoints-to-string'], 1, 1, (args) => {
-    const codes = seqOf(args[0]).map((x) => Math.round(num(x)));
-    return String.fromCodePoint(...codes);
-  });
-
-  register(['string-to-codepoints'], 1, 1, (args) => {
-    const s = str(args[0]);
+  reg(['replace'], 3, 4, (a) =>
+    str(a[0]).replace(
+      NS.XsdRegex.compile(str(a[1]), { anchored: false, flags: a.length === 4 ? str(a[3]) : '', global: true }),
+      str(a[2]), // $1..$9 group refs are directly compatible with JS
+    ));
+  reg(['string-join'], 2, 2, (a) => stringValuesOf(a[0]).join(str(a[1])));
+  reg(['codepoints-to-string'], 1, 1, (a) => String.fromCodePoint(...seqOf(a[0]).map((x) => Math.round(num(x)))));
+  reg(['string-to-codepoints'], 1, 1, (a) => {
     const out = [];
-    for (const ch of s) out.push(ch.codePointAt(0));
+    for (const ch of str(a[0])) out.push(ch.codePointAt(0));
     return out;
   });
-
-  register(['encode-for-uri'], 1, 1, (args) => encodeURIComponent(str(args[0]).replace(/[!'()*]/g, (c) => '%' + c.charCodeAt(0).toString(16).toUpperCase())));
-  register(['escape-html-uri'], 1, 1, (args) => str(args[0]));
-  register(['iri-to-uri'], 1, 1, (args) => str(args[0]));
+  reg(['encode-for-uri'], 1, 1, (a) => encodeURIComponent(str(a[0]).replace(/[!'()*]/g, (c) => '%' + c.charCodeAt(0).toString(16).toUpperCase())));
+  reg(['escape-html-uri'], 1, 1, (a) => str(a[0]));
+  reg(['iri-to-uri'], 1, 1, (a) => str(a[0]));
 
   // ------------------------------------------------------------------
-  // Boolean functions
+  // boolean functions
   // ------------------------------------------------------------------
 
-  register(['boolean'], 1, 1, (args) => bool(args[0]));
-  register(['not'], 1, 1, (args) => !bool(args[0]));
-  register(['true'], 0, 0, () => true);
-  register(['false'], 0, 0, () => false);
-  register(['lang'], 1, 1, (args, ctx) => {
-    const wanted = str(args[0]).toLowerCase();
-    let n = ctx.node;
-    while (n && n.kind !== 'root') {
-      if (n.kind === 'element') {
-        for (const c of n.children) {
-          if (c.kind === 'attr' && c.name === 'xml:lang') {
-            const v = c.value.toLowerCase();
-            if (v === wanted) return true;
-            const prefix = wanted + '-';
-            if (v.startsWith(prefix)) return true;
-          }
+  reg(['boolean'], 1, 1, (a) => bool(a[0]));
+  reg(['not'], 1, 1, (a) => !bool(a[0]));
+  reg(['true'], 0, 0, () => true);
+  reg(['false'], 0, 0, () => false);
+  reg(['lang'], 1, 1, (a, c) => {
+    const wanted = str(a[0]).toLowerCase();
+    for (let n = c.node; n && n.kind !== 'root'; n = n.parent) {
+      if (n.kind !== 'element') continue;
+      for (const at of n.children) {
+        if (at.kind === 'attr' && at.name === 'xml:lang') {
+          const v = at.value.toLowerCase();
+          if (v === wanted || v.startsWith(wanted + '-')) return true;
         }
       }
-      n = n.parent;
     }
     return false;
   });
-
-  register(['exists'], 1, 1, (args) => seqOf(args[0]).length > 0);
-  register(['empty'], 1, 1, (args) => seqOf(args[0]).length === 0);
-
-  register(['deep-equal'], 2, 2, (args) => {
-    const a = stringValuesOf(args[0]);
-    const b = stringValuesOf(args[1]);
-    return a.length === b.length && a.every((x, i) => x === b[i]);
+  reg(['exists'], 1, 1, (a) => seqOf(a[0]).length > 0);
+  reg(['empty'], 1, 1, (a) => seqOf(a[0]).length === 0);
+  reg(['deep-equal'], 2, 2, (a) => {
+    const x = stringValuesOf(a[0]), y = stringValuesOf(a[1]);
+    return x.length === y.length && x.every((v, i) => v === y[i]);
   });
 
   // ------------------------------------------------------------------
-  // Number functions
+  // number functions
   // ------------------------------------------------------------------
 
-  register(['number'], 0, 1, (args, ctx) => {
-    if (args.length === 0) {
-      if (ctx.node.kind === 'root') throw new XPathFunctionError('number() without arguments requires a context item');
-      return E.stringToNumber(Xml.nodeStringValue(ctx.node));
-    }
-    return num(args[0]);
-  });
-
-  register(['sum'], 1, 1, (args) => {
+  reg(['number'], 0, 1, (a, c) => (a.length === 0 ? E.stringToNumber(Xml.nodeStringValue(c.node)) : num(a[0])));
+  reg(['sum'], 1, 1, (a) => {
     let total = 0;
-    for (const item of seqOf(args[0])) {
+    for (const item of seqOf(a[0])) {
       total += num(item);
       if (Number.isNaN(total)) return NaN;
     }
     return total;
   });
-
-  register(['min'], 1, 1, (args) => {
-    const items = seqOf(args[0]);
-    if (items.length === 0) return [];
-    let best = Infinity;
-    for (const item of items) {
-      const v = num(item);
-      if (Number.isNaN(v)) return NaN;
-      if (v < best) best = v;
-    }
-    return best;
-  });
-
-  register(['max'], 1, 1, (args) => {
-    const items = seqOf(args[0]);
-    if (items.length === 0) return [];
-    let best = -Infinity;
-    for (const item of items) {
-      const v = num(item);
-      if (Number.isNaN(v)) return NaN;
-      if (v > best) best = v;
-    }
-    return best;
-  });
-
-  register(['avg'], 1, 1, (args) => {
-    const items = seqOf(args[0]);
-    if (items.length === 0) return [];
+  reg(['min'], 1, 1, (a) => extremum(a[0], Infinity, (x, y) => x < y));
+  reg(['max'], 1, 1, (a) => extremum(a[0], -Infinity, (x, y) => x > y));
+  reg(['avg'], 1, 1, (a) => {
+    const items = seqOf(a[0]);
+    if (!items.length) return [];
     let total = 0;
     for (const item of items) {
       const v = num(item);
@@ -393,36 +223,38 @@
     return total / items.length;
   });
 
-  register(['abs'], 1, 1, (args) => Math.abs(num(args[0])));
-  register(['round'], 1, 1, (args) => {
-    const n = num(args[0]);
-    if (Number.isNaN(n) || n === Infinity || n === -Infinity) return n;
-    return Math.round(n); // XPath: round half up (towards +inf); JS rounds half up too
+  function extremum(v, init, better) {
+    const items = seqOf(v);
+    if (!items.length) return [];
+    let best = init;
+    for (const item of items) {
+      const n = num(item);
+      if (Number.isNaN(n)) return NaN;
+      if (better(n, best)) best = n;
+    }
+    return best;
+  }
+
+  reg(['abs'], 1, 1, (a) => Math.abs(num(a[0])));
+  reg(['round'], 1, 1, (a) => {
+    const n = num(a[0]);
+    return Number.isNaN(n) || n === Infinity || n === -Infinity ? n : Math.round(n); // XPath: half up
   });
-  register(['round-half-to-even'], 1, 2, (args) => {
-    const n = num(args[0]);
-    const precision = args.length === 2 ? Math.round(num(args[1])) : 0;
+  reg(['round-half-to-even'], 1, 2, (a) => {
+    const n = num(a[0]);
     if (Number.isNaN(n) || n === Infinity || n === -Infinity) return n;
-    const factor = Math.pow(10, precision);
+    const factor = Math.pow(10, a.length === 2 ? Math.round(num(a[1])) : 0);
     const scaled = n * factor;
     const floor = Math.floor(scaled);
     const diff = scaled - floor;
-    let result;
-    if (Math.abs(diff - 0.5) < 1e-12) {
-      result = floor % 2 === 0 ? floor : floor + 1;
-    } else {
-      result = Math.round(scaled);
-    }
-    return result / factor;
+    const rounded = Math.abs(diff - 0.5) < 1e-12 ? (floor % 2 === 0 ? floor : floor + 1) : Math.round(scaled);
+    return rounded / factor;
   });
-  register(['floor'], 1, 1, (args) => Math.floor(num(args[0])));
-  register(['ceiling'], 1, 1, (args) => Math.ceil(num(args[0])));
-
-  register(['format-number'], 2, 3, (args, ctx) => {
-    const n = num(args[0]);
-    const pattern = str(args[1]);
-    const decimalFormat = args.length === 3 ? ctx.decimalFormats && ctx.decimalFormats.get(str(args[2])) : null;
-    return formatNumber(n, pattern, decimalFormat);
+  reg(['floor'], 1, 1, (a) => Math.floor(num(a[0])));
+  reg(['ceiling'], 1, 1, (a) => Math.ceil(num(a[0])));
+  reg(['format-number'], 2, 3, (a, c) => {
+    const df = a.length === 3 && c.decimalFormats ? c.decimalFormats.get(str(a[2])) : null;
+    return formatNumber(num(a[0]), str(a[1]), df);
   });
 
   function formatNumber(n, pattern, df) {
@@ -438,39 +270,25 @@
     if (Number.isNaN(n)) return nan;
     if (!isFinite(n)) return (n < 0 ? minusSign : '') + infinity;
 
-    let posPattern = pattern;
-    let negPattern = null;
+    let posPattern = pattern, negPattern = null;
     const semi = pattern.indexOf(';');
-    if (semi >= 0) {
-      posPattern = pattern.slice(0, semi);
-      negPattern = pattern.slice(semi + 1);
-    }
+    if (semi >= 0) { posPattern = pattern.slice(0, semi); negPattern = pattern.slice(semi + 1); }
 
-    let usePattern = posPattern;
-    let explicitNegative = false;
-    if (n < 0 && negPattern) {
-      usePattern = negPattern;
-      explicitNegative = true;
-    }
+    let usePattern = posPattern, explicitNegative = false;
+    if (n < 0 && negPattern) { usePattern = negPattern; explicitNegative = true; }
 
-    // percent / permille
-    let multiplier = 1;
-    if (usePattern.includes(percent)) multiplier = 100;
-    else if (usePattern.includes(permille)) multiplier = 1000;
-    let value = Math.abs(n) * multiplier;
+    const multiplier = usePattern.includes(percent) ? 100 : usePattern.includes(permille) ? 1000 : 1;
+    const value = Math.abs(n) * multiplier;
 
-    // split prefix / numeric / suffix
     const m = usePattern.match(/^([^#0,.]*)([#0,.]*)([^#0,.]*)$/);
     if (!m) return String(n);
     let prefix = m[1];
-    const numeric = m[2];
-    const suffix = m[3];
+    const numeric = m[2], suffix = m[3];
     if (n < 0 && !explicitNegative) prefix = minusSign + prefix;
 
     const hasDot = numeric.includes('.');
     const intTemplate = hasDot ? numeric.slice(0, numeric.indexOf('.')) : numeric;
     const fracTemplate = hasDot ? numeric.slice(numeric.indexOf('.') + 1) : '';
-
     const minInt = (intTemplate.replace(/,/g, '').match(/0/g) || []).length;
     const grouping = numeric.includes(',');
     const minFrac = (fracTemplate.match(/0/g) || []).length;
@@ -493,111 +311,73 @@
 
     let result = prefix + intString;
     if (fracString.length > 0) result += decimalSep + fracString;
-    result += suffix;
-    return result;
+    return result + suffix;
   }
 
   function groupDigits(s, sep, size) {
-    let out = '';
-    let count = 0;
+    let out = '', count = 0;
     for (let i = s.length - 1; i >= 0; i--) {
       out = s[i] + out;
-      count++;
-      if (count % size === 0 && i > 0) out = sep + out;
+      if (++count % size === 0 && i > 0) out = sep + out;
     }
     return out;
   }
 
   // ------------------------------------------------------------------
-  // Sequence helpers (XPath 2.0)
+  // sequence helpers (XPath 2.0)
   // ------------------------------------------------------------------
 
-  register(['reverse'], 1, 1, (args) => seqOf(args[0]).slice().reverse());
-
-  register(['subsequence'], 2, 3, (args) => {
-    const items = seqOf(args[0]);
-    const start = Math.round(num(args[1]));
-    const length = args.length === 3 ? Math.round(num(args[2])) : Infinity;
-    const from = Math.max(start, 1);
-    const to = Math.min(start + length - 1, items.length);
-    if (to < from) return [];
-    return items.slice(from - 1, to);
+  reg(['reverse'], 1, 1, (a) => seqOf(a[0]).slice().reverse());
+  reg(['subsequence'], 2, 3, (a) => {
+    const items = seqOf(a[0]);
+    const start = Math.round(num(a[1]));
+    const length = a.length === 3 ? Math.round(num(a[2])) : Infinity;
+    const from = Math.max(start, 1), to = Math.min(start + length - 1, items.length);
+    return to < from ? [] : items.slice(from - 1, to);
   });
-
-  register(['index-of'], 2, 3, (args) => {
-    const items = seqOf(args[0]);
-    const wanted = args[1];
+  reg(['index-of'], 2, 3, (a) => {
     const out = [];
-    for (let i = 0; i < items.length; i++) {
-      if (E.toString(items[i]) === E.toString(wanted)) out.push(i + 1);
+    seqOf(a[0]).forEach((item, i) => { if (E.toString(item) === E.toString(a[1])) out.push(i + 1); });
+    return out;
+  });
+  reg(['head'], 1, 1, (a) => seqOf(a[0]).slice(0, 1));
+  reg(['tail'], 1, 1, (a) => seqOf(a[0]).slice(1));
+  reg(['distinct-values'], 1, 2, (a) => {
+    const seen = new Set(), out = [];
+    for (const v of stringValuesOf(a[0])) {
+      if (!seen.has(v)) { seen.add(v); out.push(v); }
     }
     return out;
   });
-
-  register(['head'], 1, 1, (args) => {
-    const items = seqOf(args[0]);
-    return items.length ? [items[0]] : [];
+  reg(['insert-before'], 3, 3, (a) => {
+    const items = seqOf(a[0]);
+    const idx = Math.max(Math.min(Math.round(num(a[1])), items.length + 1), 1) - 1;
+    return items.slice(0, idx).concat(seqOf(a[2]), items.slice(idx));
   });
-
-  register(['tail'], 1, 1, (args) => seqOf(args[0]).slice(1));
-
-  register(['distinct-values'], 1, 2, (args) => {
-    const values = stringValuesOf(args[0]);
-    const seen = new Set();
-    const out = [];
-    for (const v of values) {
-      if (!seen.has(v)) {
-        seen.add(v);
-        out.push(v);
-      }
-    }
-    return out;
-  });
-
-  register(['insert-before'], 3, 3, (args) => {
-    const items = seqOf(args[0]);
-    const pos = Math.round(num(args[1]));
-    const inserts = seqOf(args[2]);
-    const idx = Math.max(Math.min(pos, items.length + 1), 1) - 1;
-    const out = items.slice(0, idx).concat(inserts, items.slice(idx));
-    return out;
-  });
-
-  register(['remove'], 2, 2, (args) => {
-    const items = seqOf(args[0]);
-    const pos = Math.round(num(args[1]));
-    const out = items.slice();
+  reg(['remove'], 2, 2, (a) => {
+    const out = seqOf(a[0]).slice();
+    const pos = Math.round(num(a[1]));
     if (pos >= 1 && pos <= out.length) out.splice(pos - 1, 1);
     return out;
   });
-
-  register(['unordered'], 1, 1, (args) => seqOf(args[0]));
-
-  register(['exactly-one'], 1, 1, (args) => {
-    const items = seqOf(args[0]);
-    if (items.length !== 1) throw new XPathFunctionError('exactly-one() expects exactly one item');
-    return items;
-  });
-  register(['one-or-more'], 1, 1, (args) => {
-    const items = seqOf(args[0]);
-    if (items.length === 0) throw new XPathFunctionError('one-or-more() expects at least one item');
-    return items;
-  });
-  register(['zero-or-one'], 1, 1, (args) => {
-    const items = seqOf(args[0]);
-    if (items.length > 1) throw new XPathFunctionError('zero-or-one() expects at most one item');
-    return items;
-  });
+  reg(['unordered'], 1, 1, (a) => seqOf(a[0]));
+  for (const [name, condition] of [['exactly-one', 1], ['one-or-more', '1+'], ['zero-or-one', '0-1']]) {
+    reg([name], 1, 1, (a) => {
+      const items = seqOf(a[0]);
+      const ok = condition === 1 ? items.length === 1 : condition === '1+' ? items.length > 0 : items.length <= 1;
+      if (!ok) throw new XPathFunctionError(`${name}() cardinality violation (${items.length} items)`);
+      return items;
+    });
+  }
 
   // ------------------------------------------------------------------
   // EXSLT
   // ------------------------------------------------------------------
 
-  register(['exsl:node-set'], 1, 1, (args) => args[0]);
-  register(['exsl:object-type'], 1, 1, (args) => {
-    const v = args[0];
-    if (v && v.kind) return 'node-set';
-    if (Array.isArray(v)) return 'node-set';
+  reg(['exsl:node-set'], 1, 1, (a) => a[0]);
+  reg(['exsl:object-type'], 1, 1, (a) => {
+    const v = a[0];
+    if ((v && v.kind) || Array.isArray(v)) return 'node-set';
     if (typeof v === 'number') return 'number';
     if (typeof v === 'boolean') return 'boolean';
     return 'string';
@@ -607,199 +387,133 @@
   // xs:* constructor functions (typed values used for comparisons)
   // ------------------------------------------------------------------
 
-  const ATOMIC_TYPES = new Set([
-    'string', 'boolean', 'decimal', 'integer', 'int', 'long', 'short', 'byte',
+  const NUMERIC_TYPES = new Set([
+    'integer', 'decimal', 'int', 'long', 'short', 'byte',
     'nonNegativeInteger', 'nonPositiveInteger', 'positiveInteger', 'negativeInteger',
     'unsignedLong', 'unsignedInt', 'unsignedShort', 'unsignedByte',
-    'float', 'double', 'date', 'dateTime', 'time', 'duration', 'gYear',
-    'gYearMonth', 'gMonth', 'gMonthDay', 'gDay', 'anyURI', 'untypedAtomic',
+  ]);
+  const ATOMIC_TYPES = new Set([
+    ...NUMERIC_TYPES,
+    'string', 'boolean', 'float', 'double', 'date', 'dateTime', 'time', 'duration',
+    'gYear', 'gYearMonth', 'gMonth', 'gMonthDay', 'gDay', 'anyURI', 'untypedAtomic',
     'base64Binary', 'hexBinary', 'QName', 'NOTATION',
   ]);
+  const isIntegerType = (t) => t === 'integer' || /^(non|un)?(Positive|Negative|signed)?/.test(t) && /Integer|int|long|short|byte/.test(t);
 
   for (const typeName of ATOMIC_TYPES) {
-    register([`xs:${typeName}`], 1, 1, (args) => castAtomic(typeName, args[0]));
+    reg([`xs:${typeName}`], 1, 1, (a) => castAtomic(typeName, a[0]));
   }
 
   function castAtomic(typeName, v) {
-    // XPath: casting the empty sequence yields the empty sequence
     const items = E.asItems(v);
-    if (items.length === 0) return [];
+    if (items.length === 0) return []; // XPath: casting the empty sequence yields ()
     const s = E.toString(items[0]);
     switch (typeName) {
-      case 'string':
-        return s;
-      case 'untypedAtomic':
-        return s;
+      case 'string': return s;
+      case 'untypedAtomic': return s;
       case 'boolean':
         if (s === 'true' || s === '1') return true;
         if (s === 'false' || s === '0') return false;
         throw new XPathFunctionError(`cannot cast '${s}' to xs:boolean`);
-      case 'date': {
-        const d = NS.DateTime.parse('date', s);
-        if (!d) throw new XPathFunctionError(`cannot cast '${s}' to xs:date`);
-        return d;
-      }
-      case 'dateTime': {
-        const d = NS.DateTime.parse('dateTime', s);
-        if (!d) throw new XPathFunctionError(`cannot cast '${s}' to xs:dateTime`);
-        return d;
-      }
-      case 'time': {
-        const d = NS.DateTime.parse('time', s);
-        if (!d) throw new XPathFunctionError(`cannot cast '${s}' to xs:time`);
-        return d;
-      }
+      case 'date': return castDate('date', s, typeName);
+      case 'dateTime': return castDate('dateTime', s, typeName);
+      case 'time': return castDate('time', s, typeName);
       case 'duration':
       case 'yearMonthDuration':
-      case 'dayTimeDuration': {
-        const d = NS.DateTime.parse('duration', s);
-        if (!d) throw new XPathFunctionError(`cannot cast '${s}' to xs:duration`);
-        return d;
-      }
+      case 'dayTimeDuration': return castDate('duration', s, typeName);
       case 'gYear':
       case 'gYearMonth':
       case 'gMonth':
       case 'gMonthDay':
-      case 'gDay': {
-        const d = NS.DateTime.parse(typeName, s);
-        if (!d) throw new XPathFunctionError(`cannot cast '${s}' to xs:${typeName}`);
-        return d;
-      }
+      case 'gDay': return castDate(typeName, s, typeName);
       case 'anyURI':
       case 'base64Binary':
       case 'hexBinary':
       case 'QName':
-      case 'NOTATION':
-        return s;
+      case 'NOTATION': return s;
       default:
-        // numeric types
-        break;
+        if (NUMERIC_TYPES.has(typeName)) {
+          const n = E.stringToNumber(s);
+          if (Number.isNaN(n)) throw new XPathFunctionError(`cannot cast '${s}' to xs:${typeName}`);
+          return isIntegerType(typeName) ? Math.trunc(n) : n;
+        }
+        if (typeName === 'float' || typeName === 'double') {
+          if (/INF/i.test(s)) return s.toUpperCase() === '-INF' ? -Infinity : Infinity;
+          const n = Number(s);
+          if (Number.isNaN(n) && !/NaN/i.test(s)) throw new XPathFunctionError(`cannot cast '${s}' to xs:${typeName}`);
+          return n;
+        }
+        throw new XPathFunctionError(`cannot cast to xs:${typeName}`);
     }
-    if (typeName === 'integer' || typeName === 'decimal' || typeName === 'int' || typeName === 'long' ||
-        typeName === 'short' || typeName === 'byte' || typeName.startsWith('non') ||
-        typeName.startsWith('positive') || typeName.startsWith('negative') || typeName.startsWith('unsigned')) {
-      const n = E.stringToNumber(s);
-      if (Number.isNaN(n)) throw new XPathFunctionError(`cannot cast '${s}' to xs:${typeName}`);
-      if (typeName === 'integer' || typeName.startsWith('non') || typeName.startsWith('positive') || typeName.startsWith('negative') || typeName.startsWith('unsigned')) {
-        return Math.trunc(n);
-      }
-      return n;
-    }
-    // float/double
-    const n = Number(s);
-    if (Number.isNaN(n) && !/NaN|INF|-INF/i.test(s)) {
-      throw new XPathFunctionError(`cannot cast '${s}' to xs:${typeName}`);
-    }
-    if (/INF/i.test(s)) return s.toUpperCase() === '-INF' ? -Infinity : Infinity;
-    return n;
+  }
+
+  function castDate(kind, s, typeName) {
+    const d = NS.DateTime.parse(kind, s);
+    if (!d) throw new XPathFunctionError(`cannot cast '${s}' to xs:${typeName}`);
+    return d;
   }
 
   // date component accessors
-  register([
-    'year-from-date', 'year-from-dateTime',
-  ], 1, 1, (args) => {
-    const d = asDate(args[0], 'year-from-*');
-    return d.year;
-  });
-  register([
-    'month-from-date', 'month-from-dateTime',
-  ], 1, 1, (args) => {
-    const d = asDate(args[0], 'month-from-*');
-    return d.month;
-  });
-  register([
-    'day-from-date', 'day-from-dateTime',
-  ], 1, 1, (args) => {
-    const d = asDate(args[0], 'day-from-*');
-    return d.day;
-  });
-  register(['hours-from-dateTime', 'hours-from-time'], 1, 1, (args) => {
-    const d = asDate(args[0], 'hours-from-*');
-    return d.hour || 0;
-  });
-  register(['minutes-from-dateTime', 'minutes-from-time'], 1, 1, (args) => {
-    const d = asDate(args[0], 'minutes-from-*');
-    return d.minute || 0;
-  });
-  register(['seconds-from-dateTime', 'seconds-from-time'], 1, 1, (args) => {
-    const d = asDate(args[0], 'seconds-from-*');
-    return d.second || 0;
-  });
-  register(['timezone-from-dateTime', 'timezone-from-date', 'timezone-from-time'], 1, 1, (args) => {
-    const d = asDate(args[0], 'timezone-from-*');
-    if (d.tzMinutes === undefined || d.tzMinutes === null) return '';
-    const sign = d.tzMinutes < 0 ? '-' : '+';
-    const abs = Math.abs(d.tzMinutes);
-    return `${sign}${String(Math.floor(abs / 60)).padStart(2, '0')}:${String(abs % 60).padStart(2, '0')}`;
-  });
-  register(['days-from-dateDuration', 'days-from-duration'], 1, 1, (args) => {
-    const d = asDate(args[0], 'days-from-duration');
-    return d.days || 0;
-  });
-  register(['months-from-duration'], 1, 1, (args) => {
-    const d = asDate(args[0], 'months-from-duration');
-    return d.months || 0;
-  });
-  register(['years-from-duration'], 1, 1, (args) => {
-    const d = asDate(args[0], 'years-from-duration');
-    return d.years || 0;
-  });
-  register(['hours-from-duration'], 1, 1, (args) => {
-    const d = asDate(args[0], 'hours-from-duration');
-    return d.hours || 0;
-  });
-  register(['minutes-from-duration'], 1, 1, (args) => {
-    const d = asDate(args[0], 'minutes-from-duration');
-    return d.minutes || 0;
-  });
-  register(['seconds-from-duration'], 1, 1, (args) => {
-    const d = asDate(args[0], 'seconds-from-duration');
-    return d.seconds || 0;
-  });
-  register(['current-dateTime'], 0, 0, () => {
-    throw new XPathFunctionError('current-dateTime() is not supported (non-deterministic)');
-  });
-  register(['current-date'], 0, 0, () => {
-    throw new XPathFunctionError('current-date() is not supported (non-deterministic)');
-  });
-  register(['current-time'], 0, 0, () => {
-    throw new XPathFunctionError('current-time() is not supported (non-deterministic)');
-  });
-
-  function asDate(v, fn) {
-    const item = Array.isArray(v) ? (v.length === 1 ? v[0] : v.length === 0 ? null : v[0]) : v;
-    if (item && typeof item === 'object' && item.kind) {
+  const dateField = (field) => (a) => {
+    const item = Array.isArray(a[0]) ? (a[0].length === 1 ? a[0][0] : a[0].length ? a[0][0] : null) : a[0];
+    if (item && E.isDateValue(item)) return item[field] || 0;
+    if (item && item.kind) {
       const parsed = NS.DateTime.parse('date', Xml.nodeStringValue(item)) || NS.DateTime.parse('dateTime', Xml.nodeStringValue(item));
+      if (parsed) return parsed[field] || 0;
+    }
+    throw new XPathFunctionError('expects a date/dateTime/time value');
+  };
+  reg(['year-from-date', 'year-from-dateTime'], 1, 1, dateField('year'));
+  reg(['month-from-date', 'month-from-dateTime'], 1, 1, dateField('month'));
+  reg(['day-from-date', 'day-from-dateTime'], 1, 1, dateField('day'));
+  reg(['hours-from-dateTime', 'hours-from-time'], 1, 1, dateField('hour'));
+  reg(['minutes-from-dateTime', 'minutes-from-time'], 1, 1, dateField('minute'));
+  reg(['seconds-from-dateTime', 'seconds-from-time'], 1, 1, dateField('second'));
+
+  reg(['timezone-from-dateTime', 'timezone-from-date', 'timezone-from-time'], 1, 1, (a) => {
+    const d = asDateArg(a);
+    if (d.tzMinutes === undefined || d.tzMinutes === null) return '';
+    const abs = Math.abs(d.tzMinutes);
+    return `${d.tzMinutes < 0 ? '-' : '+'}${String(Math.floor(abs / 60)).padStart(2, '0')}:${String(abs % 60).padStart(2, '0')}`;
+  });
+  const durationField = (field) => (a) => {
+    const d = asDateArg(a);
+    return d[field] || 0;
+  };
+  reg(['days-from-dateDuration', 'days-from-duration'], 1, 1, durationField('days'));
+  reg(['months-from-duration'], 1, 1, durationField('months'));
+  reg(['years-from-duration'], 1, 1, durationField('years'));
+  reg(['hours-from-duration'], 1, 1, durationField('hours'));
+  reg(['minutes-from-duration'], 1, 1, durationField('minutes'));
+  reg(['seconds-from-duration'], 1, 1, durationField('seconds'));
+
+  function asDateArg(a) {
+    const item = Array.isArray(a[0]) ? (a[0].length === 1 ? a[0][0] : a[0].length ? a[0][0] : null) : a[0];
+    if (item && item.kind) {
+      const s = Xml.nodeStringValue(item);
+      const parsed = NS.DateTime.parse('date', s) || NS.DateTime.parse('dateTime', s);
       if (parsed) return parsed;
     }
     if (item && E.isDateValue(item)) return item;
-    throw new XPathFunctionError(`${fn} expects a date/dateTime/time value`);
+    throw new XPathFunctionError('expects a date/dateTime/time/duration value');
+  }
+
+  for (const fn of ['current-dateTime', 'current-date', 'current-time']) {
+    reg([fn], 0, 0, () => {
+      throw new XPathFunctionError(`${fn}() is not supported (non-deterministic)`);
+    });
   }
 
   // ------------------------------------------------------------------
-  // Entry point
+  // entry point
   // ------------------------------------------------------------------
 
   function callFunction(rawName, args, ctx, evaluate) {
-    // normalize fn: prefix
-    let name = rawName;
-    if (name.startsWith('fn:')) name = name.slice(3);
-    if (name.startsWith('exsl:')) {
-      if (registry.has(name)) {
-        /* fallthrough */
-      } else {
-        throw new XPathFunctionError(`unsupported EXSLT function '${rawName}'`);
-      }
-    }
-
-    let entry = registry.get(name);
+    let name = rawName.startsWith('fn:') ? rawName.slice(3) : rawName;
+    const entry = registry.get(name);
     if (!entry) {
-      // custom (embedded) functions from the schematron, e.g. u:slack
       const custom = ctx && ctx.functions ? ctx.functions[name] : null;
-      if (custom) {
-        const evaluated = args.map((a) => evaluate(a, ctx));
-        return custom.execute(evaluated, ctx, evaluate);
-      }
+      if (custom) return custom.execute(args.map((a) => evaluate(a, ctx)), ctx, evaluate);
       throw new XPathFunctionError(
         `unknown function '${rawName}()' (available: XPath 1.0 core + common XPath 2.0 functions + schematron-embedded functions)`,
         ctx.expression
@@ -811,26 +525,18 @@
         ctx.expression
       );
     }
-    const evaluated = args.map((a) => evaluate(a, ctx));
-    return entry.impl(evaluated, ctx, evaluate, name);
+    return entry.impl(args.map((a) => evaluate(a, ctx)), ctx, evaluate, name);
   }
 
   /** Try to cast a value to an xs: type; used by 'castable as' and 'cast as'. */
   function tryCast(typeName, value) {
     try {
-      // strip fn:/xs: prefixes handled by castAtomic via the registry
       const entry = registry.get(typeName.startsWith('xs:') ? typeName : 'xs:' + typeName);
-      if (!entry) return { ok: false, value: undefined };
-      return { ok: true, value: entry.impl([value], null, (a) => a, typeName) };
+      return entry ? { ok: true, value: entry.impl([value], null, (a) => a, typeName) } : { ok: false, value: undefined };
     } catch (e) {
       return { ok: false, value: undefined };
     }
   }
 
-  NS.XPathFunctions = {
-    callFunction,
-    tryCast,
-    XPathFunctionError,
-    registry,
-  };
+  NS.XPathFunctions = { callFunction, tryCast, XPathFunctionError, registry };
 })(NS);

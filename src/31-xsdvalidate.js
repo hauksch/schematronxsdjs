@@ -1,8 +1,3 @@
-// ==================== XSD instance validation ====================
-// Validates parsed XML documents against a SchemaSet: content models
-// (sequence/choice/all/any/group with occurrence and backtracking),
-// attributes with type inheritance, simple types with the full facet set,
-// xsi:type/xsi:nil, ID/IDREF checking and substitution groups.
 
 (function (NS) {
   'use strict';
@@ -172,6 +167,8 @@
 
   function applyFacets(state, value, facets, node, what, itemCount) {
     if (!facets || facets.length === 0) return;
+    const fail = (msg) => { err(state, `${what}: ${msg}`, node); };
+    const actualLen = itemCount !== null && itemCount !== undefined ? itemCount : value.length;
     let enumMismatch = false;
     for (const f of facets) {
       const v = f.value;
@@ -182,45 +179,25 @@
           try {
             re = NS.XsdRegex.compile(v, { anchored: true });
           } catch (e) {
-            err(state, `${what}: invalid pattern facet '${v}'`, node);
+            fail(`invalid pattern facet '${v}'`);
             continue;
           }
-          if (!re.test(value)) {
-            err(state, `${what}: value '${value}' does not match pattern '${v}'`, node);
-            return;
-          }
-          break;
+          if (!re.test(value)) fail(`value '${value}' does not match pattern '${v}'`);
+          return;
         }
-        case 'enumeration': {
-          if (value === v) {
-            return; // matched - stop checking (remaining facets rarely matter)
-          }
+        case 'enumeration':
+          if (value === v) return; // matched - stop checking
           enumMismatch = true;
           break;
-        }
-        case 'length': {
-          const n = parseInt(v, 10);
-          const actual = itemCount !== null && itemCount !== undefined ? itemCount : value.length;
-          if (actual !== n) {
-            err(state, `${what}: length must be ${n}, got ${actual}`, node);
-            return;
-          }
-          break;
-        }
-        case 'minLength': {
-          const n = parseInt(v, 10);
-          const actual = itemCount !== null && itemCount !== undefined ? itemCount : value.length;
-          if (actual < n) {
-            err(state, `${what}: length must be at least ${n}, got ${actual}`, node);
-            return;
-          }
-          break;
-        }
+        case 'length':
+        case 'minLength':
         case 'maxLength': {
           const n = parseInt(v, 10);
-          const actual = itemCount !== null && itemCount !== undefined ? itemCount : value.length;
-          if (actual > n) {
-            err(state, `${what}: length must be at most ${n}, got ${actual}`, node);
+          const bad = f.name === 'length' ? actualLen !== n
+            : f.name === 'minLength' ? actualLen < n : actualLen > n;
+          if (bad) {
+            const rel = f.name === 'length' ? 'be' : f.name === 'minLength' ? 'be at least' : 'be at most';
+            fail(`length must ${rel} ${n}, got ${actualLen}`);
             return;
           }
           break;
@@ -228,43 +205,36 @@
         case 'minInclusive':
         case 'minExclusive':
         case 'maxInclusive':
-        case 'maxExclusive': {
+        case 'maxExclusive':
           if (!facetCompareOk(f.name, value, v)) {
-            err(state, `${what}: value '${value}' violates ${f.name}='${v}'`, node);
+            fail(`value '${value}' violates ${f.name}='${v}'`);
             return;
           }
           break;
-        }
         case 'totalDigits': {
-          const n = parseInt(v, 10);
           const digits = value.replace(/^[+-]/, '').replace('.', '').replace(/^0+(?=\d)/, '').length;
-          if (digits > n) {
-            err(state, `${what}: value '${value}' has more than ${n} total digits`, node);
+          if (digits > parseInt(v, 10)) {
+            fail(`value '${value}' has more than ${v} total digits`);
             return;
           }
           break;
         }
         case 'fractionDigits': {
-          const n = parseInt(v, 10);
           const dot = value.indexOf('.');
           const frac = dot >= 0 ? value.length - dot - 1 : 0;
-          if (frac > n) {
-            err(state, `${what}: value '${value}' has more than ${n} fraction digits`, node);
+          if (frac > parseInt(v, 10)) {
+            fail(`value '${value}' has more than ${v} fraction digits`);
             return;
           }
           break;
         }
-        case 'whiteSpace': {
-          if (v === 'replace' && /[\n\t\r]/.test(value)) {
-            err(state, `${what}: value contains whitespace not allowed by whiteSpace=replace`, node);
-            return;
-          }
-          if (v === 'collapse' && (/[\n\t\r]/.test(value) || / {2}/.test(value) || /^ | $/.test(value))) {
-            err(state, `${what}: value is not collapsed (whiteSpace=collapse)`, node);
+        case 'whiteSpace':
+          if ((v === 'replace' && /[\n\t\r]/.test(value)) ||
+              (v === 'collapse' && (/[\n\t\r]/.test(value) || / {2}/.test(value) || /^ | $/.test(value)))) {
+            fail(`value violates whiteSpace=${v}`);
             return;
           }
           break;
-        }
         default:
           break;
       }
@@ -272,11 +242,7 @@
     if (enumMismatch) {
       const enums = facets.filter((f) => f.name === 'enumeration');
       const list = enums.map((f) => `'${f.value}'`).slice(0, 8).join(', ');
-      err(
-        state,
-        `${what}: value '${value}' is not among the enumerated values (${list}${enums.length > 8 ? ', ...' : ''})`,
-        node
-      );
+      fail(`value '${value}' is not among the enumerated values (${list}${enums.length > 8 ? ', ...' : ''})`);
     }
   }
 
@@ -305,12 +271,6 @@
   }
 
   // ------------------------------------------------------------------
-  // Content model matching (iterative NFA simulation)
-  //
-  // The expanded particle tree is compiled into a Thompson NFA. Matching
-  // runs as a forward state-set simulation (no recursion, so arbitrarily
-  // large documents are safe), with backward suffix-acceptance sets used to
-  // reconstruct one accepting path for child validation.
   // ------------------------------------------------------------------
 
   const NFA_MAX_DUPLICATES = 64;
@@ -441,23 +401,12 @@
   }
 
   function epsClosureOf(nfa, seeds) {
-    const n = nfa.states.length;
-    const out = new Uint8Array(n);
+    const out = new Uint8Array(nfa.states.length);
     const stack = [];
-    for (const s of seeds) {
-      if (!out[s]) {
-        out[s] = 1;
-        stack.push(s);
-      }
-    }
+    const push = (s) => { if (!out[s]) { out[s] = 1; stack.push(s); } };
+    seeds.forEach(push);
     while (stack.length) {
-      const s = stack.pop();
-      for (const e of nfa.states[s].eps) {
-        if (!out[e]) {
-          out[e] = 1;
-          stack.push(e);
-        }
-      }
+      for (const e of nfa.states[stack.pop()].eps) push(e);
     }
     return out;
   }
@@ -513,8 +462,6 @@
       return { end: -1, pairs: [], farthest: last };
     }
 
-    // backward suffix-acceptance sets: B[i] = states from which the suffix
-    // elems[i..n-1] can be consumed and the final state reached
     const inTrans = new Array(nStates);
     const inEps = new Array(nStates);
     for (let s = 0; s < nStates; s++) {
@@ -525,29 +472,17 @@
         (inEps[e] || (inEps[e] = [])).push(s);
       }
     }
-    function revEpsClosure(seeds) {
+    const revEpsClosure = (seeds) => {
       const out = new Uint8Array(nStates);
       const stack = [];
-      for (const s of seeds) {
-        if (!out[s]) {
-          out[s] = 1;
-          stack.push(s);
-        }
-      }
+      const push = (s) => { if (!out[s]) { out[s] = 1; stack.push(s); } };
+      seeds.forEach(push);
       while (stack.length) {
-        const s = stack.pop();
-        const ins = inEps[s];
-        if (ins) {
-          for (const p of ins) {
-            if (!out[p]) {
-              out[p] = 1;
-              stack.push(p);
-            }
-          }
-        }
+        const ins = inEps[stack.pop()];
+        if (ins) ins.forEach(push);
       }
       return out;
-    }
+    };
 
     const B = new Array(n + 1);
     B[n] = revEpsClosure([nfa.final]);
@@ -568,8 +503,6 @@
       B[i] = revEpsClosure(seeds);
     }
 
-    // reconstruct one accepting path (greedy, always safe because every
-    // chosen step stays inside the viable state sets)
     const pairs = [];
     for (let i = 0; i < n; i++) {
       const viable = fwd[i];
